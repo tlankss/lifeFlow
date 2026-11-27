@@ -83,6 +83,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     gridCells.push({ day, dateStr })
   }
 
+  // Calculate total rows needed (5 or 6 weeks) to prevent overflow in 6-week months
+  const totalWeeks = Math.ceil((startDayOffset + daysInMonth) / 7)
+  const totalSlots = totalWeeks * 7
+
+  // Pad the rest of the grid cells so all week rows align cleanly
+  while (gridCells.length < totalSlots) {
+    gridCells.push(null)
+  }
+
   // Map project colors
   const getProjectColor = (projId: string) => {
     const proj = projects.find((p) => p.id === projId)
@@ -137,8 +146,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <div className="text-[#07C160]">周日</div>
       </div>
 
-      {/* Calendar Grid Cells */}
-      <div className="flex-1 grid grid-cols-7 grid-rows-5 gap-2 overflow-hidden">
+      {/* Calendar Grid Cells (动态适配 5 行或 6 行月份，杜绝溢出) */}
+      <div
+        className={`flex-1 grid grid-cols-7 ${
+          totalWeeks > 5 ? 'grid-rows-6' : 'grid-rows-5'
+        } gap-2 overflow-hidden`}
+      >
         {gridCells.map((cell, idx) => {
           if (!cell) {
             return (

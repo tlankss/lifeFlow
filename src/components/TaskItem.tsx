@@ -174,22 +174,22 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     <div
       className={`group relative ${
         isCompact ? 'p-2.5 px-3' : 'p-3.5'
-      } rounded-xl border transition-all duration-200 no-drag ${
+      } rounded-2xl apple-card apple-press-subtle no-drag ${
         isCompleted
-          ? 'bg-slate-100/60 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800/60 opacity-60'
+          ? 'bg-slate-100/60 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800/60 opacity-60'
           : isTimerRunning
-          ? 'bg-emerald-50 dark:bg-emerald-950/30 border-[#07C160]/60 shadow-lg shadow-[#07C160]/10 ring-1 ring-[#07C160]/30'
+          ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-[#07C160]/60 shadow-lg shadow-[#07C160]/10 ring-2 ring-[#07C160]/30'
           : isInProgress
-          ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-[#07C160]/30'
+          ? 'bg-emerald-50/30 dark:bg-emerald-950/20 border-[#07C160]/30'
           : task.is_today
-          ? 'border-amber-400/35 dark:border-amber-500/25 bg-gradient-to-br from-amber-500/[0.06] via-amber-500/[0.01] to-white dark:to-slate-900/60 shadow-sm hover:border-amber-400/50'
-          : 'bg-white dark:bg-slate-900/60 border-slate-200/80 dark:border-white/5 hover:border-[#07C160]/40 dark:hover:border-[#07C160]/40 hover:shadow-sm'
+          ? 'border-amber-400/40 dark:border-amber-500/30 bg-gradient-to-br from-amber-500/[0.05] via-amber-500/[0.01] to-white dark:to-slate-900/60 ring-1 ring-amber-400/20 shadow-sm hover:border-amber-400/60'
+          : 'hover:border-[#07C160]/40 dark:hover:border-[#07C160]/40'
       }`}
     >
       {/* 当日聚焦艺术太阳背景水印 */}
       {task.is_today && (
-        <div className="absolute inset-0 rounded-xl overflow-hidden pointer-events-none select-none">
-          <div className="absolute -right-3 -bottom-3 opacity-[0.08] dark:opacity-[0.14] text-amber-500">
+        <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none select-none">
+          <div className="absolute -right-3 -bottom-3 opacity-[0.07] dark:opacity-[0.12] text-amber-500">
             <Sun className="w-24 h-24 -rotate-12 stroke-[1.25]" />
           </div>
         </div>
@@ -197,14 +197,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
       {/* Card Header: Checkbox + Title + 浮窗图标与下拉框选项 */}
       <div className="flex items-start space-x-2.5 relative">
-        {/* Animated Checkbox */}
+        {/* Animated Checkbox with Instant Press Feedback & Spring Pop (§1, §4) */}
         <button
           type="button"
           onClick={() => onToggleComplete(task)}
-          className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center transition-all shrink-0 ${
+          className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center apple-press active:scale-[0.8] shrink-0 ${
             isCompleted
-              ? 'bg-[#07C160] border-[#07C160] text-white scale-100'
-              : 'border-slate-300 dark:border-slate-600 hover:border-[#07C160] bg-white dark:bg-slate-950/50 hover:bg-[#07C160]/10 text-transparent'
+              ? 'bg-gradient-to-tr from-[#07C160] to-[#05AD56] border-[#07C160] text-white shadow-sm shadow-[#07C160]/30 animate-apple-pop'
+              : 'border-slate-300 dark:border-slate-600/80 hover:border-[#07C160] bg-white dark:bg-slate-900/60 hover:bg-[#07C160]/10 text-transparent transition-colors duration-150'
           }`}
         >
           <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -268,7 +268,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               setIsMenuOpen((prev) => !prev)
             }}
             title="任务选项"
-            className={`p-1.5 rounded-lg border transition-all duration-150 ${
+            className={`p-1.5 rounded-lg border apple-press ${
               isMenuOpen
                 ? 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 shadow-sm'
                 : 'bg-white/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-slate-200/80 dark:border-white/10 shadow-xs'
@@ -277,11 +277,11 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             <MoreHorizontal className="w-3.5 h-3.5" />
           </button>
 
-          {/* 移入显示下拉框 选项 */}
+          {/* 移入显示下拉框 选项 (Apple Frosted Acrylic Material §12) */}
           {isMenuOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-full mt-1.5 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl p-1.5 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-0.5"
+              className="absolute right-0 top-full mt-1.5 w-48 apple-glass rounded-2xl shadow-apple-modal p-1.5 z-50 animate-apple-spring-in space-y-0.5"
             >
               {/* 阅读进度记页码打卡 */}
               {task.task_type === 'reading' && onOpenReadingProgress && (
@@ -291,7 +291,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                     setIsMenuOpen(false)
                     onOpenReadingProgress(task)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 transition-colors text-left"
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 apple-press text-left"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
                   <span>记录阅读进度与心得</span>
@@ -306,7 +306,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                     setIsMenuOpen(false)
                     onToggleToday(task)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-400 transition-colors text-left"
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-400 apple-press text-left"
                 >
                   {task.is_today ? (
                     <>
@@ -330,7 +330,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                     setIsMenuOpen(false)
                     onToggleTimer(task)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#07C160]/10 hover:text-[#07C160] transition-colors text-left"
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#07C160]/10 hover:text-[#07C160] apple-press text-left"
                 >
                   {isTimerRunning ? (
                     <>
@@ -354,7 +354,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                     setIsMenuOpen(false)
                     onOpenReader(task)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#07C160] hover:bg-[#07C160]/10 transition-colors text-left"
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#07C160] hover:bg-[#07C160]/10 apple-press text-left"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
                   <span>打开电子书开始阅读</span>
@@ -368,13 +368,13 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                   setIsMenuOpen(false)
                   onEdit(task)
                 }}
-                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left"
+                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 apple-press text-left"
               >
                 <Edit3 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                 <span>编辑任务详情</span>
               </button>
 
-              <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+              <div className="my-1 border-t border-black/5 dark:border-white/10" />
 
               {/* 删除任务 */}
               <button
@@ -383,7 +383,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                   setIsMenuOpen(false)
                   onDelete(task.id)
                 }}
-                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors text-left"
+                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 apple-press text-left"
               >
                 <Trash2 className="w-3.5 h-3.5 text-red-500 shrink-0" />
                 <span>删除任务</span>

@@ -43,6 +43,25 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [newSubtaskMinutes, setNewSubtaskMinutes] = useState(15)
   const [expandedNoteSubtaskId, setExpandedNoteSubtaskId] = useState<string | null>(null)
   const [isAIBreakingDown, setIsAIBreakingDown] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+
+  // Keyboard Shortcuts: Esc to close, Cmd/Ctrl+Enter to save
+  useEffect(() => {
+    if (!isOpen) return
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault()
+        formRef.current?.requestSubmit()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
 
   // Date Presets Calculation
   const todayObj = new Date()
@@ -307,7 +326,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+        <form ref={formRef} onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
           {/* Quick Smart Text Breakdown Bar */}
           {!editingTask && onOpenSmartBreakdown && (
             <div className="flex items-center justify-between p-2.5 rounded-xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-[#07C160]/10 border border-[#07C160]/25">
@@ -784,9 +803,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white shadow-lg shadow-[#07C160]/25 transition-all"
+              className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white shadow-lg shadow-[#07C160]/25 transition-all flex items-center space-x-1"
             >
-              保存任务
+              <span>保存任务</span>
+              <span className="text-[10px] opacity-75 font-mono ml-0.5">(⌘↵)</span>
             </button>
           </div>
         </form>

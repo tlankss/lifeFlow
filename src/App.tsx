@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { TaskItem } from './components/TaskItem'
 import { TaskModal } from './components/TaskModal'
@@ -144,6 +144,11 @@ export const App: React.FC = () => {
       return next
     })
   }
+
+  // 规划仪式感条关闭状态（支持会话级记忆）
+  const [isGreetingDismissed, setIsGreetingDismissed] = useState<boolean>(() => {
+    return sessionStorage.getItem('taskflow_greeting_dismissed') === 'true'
+  })
 
   const [completedPage, setCompletedPage] = useState(1)
   const [completedPageSize] = useState(20)
@@ -1628,7 +1633,7 @@ export const App: React.FC = () => {
       {/* Main Content Area */}
       <main className="flex-1 h-full flex flex-col pt-9 min-w-0 min-h-0 overflow-hidden bg-[#F7F7F7] dark:bg-[#141414] transition-colors duration-200">
         {/* Top Header Bar */}
-        <header className="px-6 py-3.5 flex items-center justify-between border-b border-black/5 dark:border-white/5 bg-white/50 dark:bg-transparent backdrop-blur-md select-none shrink-0 min-w-0">
+        <header className="px-6 py-3.5 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] bg-white/70 dark:bg-[#141414]/75 backdrop-blur-xl select-none shrink-0 min-w-0 transition-colors shadow-[inset_0_-1px_0_0_rgba(0,0,0,0.03)] dark:shadow-[inset_0_-1px_0_0_rgba(255,255,255,0.02)]">
           <div className="min-w-0 pr-4">
             <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2 truncate">
               {currentView === 'today' && (
@@ -1679,15 +1684,15 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
-            {/* View Layout Switcher (仅展示当前视图所合理需要的模式) */}
+            {/* View Layout Switcher (macOS Monterey/Sonoma Segmented Capsule) */}
             {availableLayouts.length > 1 && (
-              <div className="flex items-center p-0.5 sm:p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs no-drag shadow-sm shrink-0">
+              <div className="flex items-center p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.04] dark:border-white/[0.06] text-xs no-drag shadow-xs shrink-0 space-x-0.5">
                 {availableLayouts.includes('list') && (
                   <button
                     onClick={() => setLayoutMode('list')}
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
                       layoutMode === 'list'
-                        ? 'bg-[#07C160] text-white font-medium shadow-sm'
+                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                     title="清单列表视图"
@@ -1698,9 +1703,9 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('kanban') && (
                   <button
                     onClick={() => setLayoutMode('kanban')}
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
                       layoutMode === 'kanban'
-                        ? 'bg-[#07C160] text-white font-medium shadow-sm'
+                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                     title="看板流转视图"
@@ -1711,9 +1716,9 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('matrix') && (
                   <button
                     onClick={() => setLayoutMode('matrix')}
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
                       layoutMode === 'matrix'
-                        ? 'bg-[#07C160] text-white font-medium shadow-sm'
+                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                     title="四象限矩阵视图"
@@ -1724,9 +1729,9 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('calendar') && (
                   <button
                     onClick={() => setLayoutMode('calendar')}
-                    className={`p-1.5 rounded-lg transition-colors ${
+                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
                       layoutMode === 'calendar'
-                        ? 'bg-[#07C160] text-white font-medium shadow-sm'
+                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                     title="月历网格视图"
@@ -1737,7 +1742,7 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Search Input */}
+            {/* Search Input (Apple Native Searchfield Style) */}
             <div className="relative no-drag shrink">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -1745,7 +1750,7 @@ export const App: React.FC = () => {
                 placeholder="搜索任务... (⌘K)"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-28 pl-7 sm:w-36 md:w-44 focus:w-48 px-2.5 py-1.5 pl-7.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#07C160] transition-all duration-150 shadow-sm"
+                className="w-28 pl-7 sm:w-36 md:w-44 focus:w-48 px-2.5 py-1.5 pl-7.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] focus:bg-white dark:focus:bg-[#1E1E1E] border border-black/[0.06] dark:border-white/[0.08] focus:border-[#07C160]/40 focus:ring-2 focus:ring-[#07C160]/20 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-all duration-150 shadow-xs apple-press-subtle"
               />
             </div>
 
@@ -1756,7 +1761,7 @@ export const App: React.FC = () => {
                   setEditingBookForPlan(null)
                   setIsReadingPlanModalOpen(true)
                 }}
-                className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-md shadow-[#07C160]/20 flex items-center space-x-1.5 transition-all no-drag shrink-0 whitespace-nowrap"
+                className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-apple-card hover:shadow-apple-card-hover shadow-[#07C160]/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="whitespace-nowrap">新建阅读规划</span>
@@ -1765,7 +1770,7 @@ export const App: React.FC = () => {
               <div className="flex items-center space-x-2 shrink-0">
                 <button
                   onClick={() => setIsSmartBreakdownOpen(true)}
-                  className="h-8 px-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-[#07C160]/15 hover:from-emerald-500/20 hover:to-teal-500/20 text-[#07C160] dark:text-emerald-400 border border-[#07C160]/30 text-xs font-semibold shadow-xs flex items-center space-x-1.5 transition-all no-drag shrink-0 whitespace-nowrap cursor-pointer active:scale-95"
+                  className="h-8 px-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-[#07C160]/15 hover:from-emerald-500/20 hover:to-teal-500/20 text-[#07C160] dark:text-emerald-400 border border-[#07C160]/30 text-xs font-semibold shadow-xs flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
                   title="粘贴整段长文排期、健身计划或周度任务，自动识别日期并智能拆解入表"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#07C160]" />
@@ -1777,7 +1782,7 @@ export const App: React.FC = () => {
                     setTargetDateForNewTask(undefined)
                     setIsTaskModalOpen(true)
                   }}
-                  className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-md shadow-[#07C160]/20 flex items-center space-x-1.5 transition-all no-drag shrink-0 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-apple-card hover:shadow-apple-card-hover shadow-[#07C160]/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
                 >
                   <Plus className="w-4 h-4 shrink-0" />
                   <span className="whitespace-nowrap">新建任务</span>
@@ -1791,22 +1796,43 @@ export const App: React.FC = () => {
         <FocusTimerBar
           activeTask={activeTimerTask}
           onTaskCompleted={(task) => handleToggleComplete(task)}
+          onCancel={() => {
+            setActiveTimerTask(null)
+            if (window.electronAPI?.updateTrayTitle) {
+              window.electronAPI.updateTrayTitle('TaskFlow')
+            }
+          }}
         />
 
-        {/* 晨间规划仪式感条：Today 任务较少时引导从 Inbox 一键纳入 */}
-        {currentView === 'today' && todayCount < 3 && inboxCount > 0 && (
-          <div className="mx-6 mb-3 p-3 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-emerald-500/10 border border-amber-500/20 flex items-center justify-between no-drag">
-            <div className="flex items-center space-x-2 text-xs text-amber-700 dark:text-amber-300">
-              <Sun className="w-4 h-4 text-amber-500" />
-              <span>早晨好！Inbox 还有 <b>{inboxCount}</b> 项待整理任务，挑选 1~2 项纳入今日执行？</span>
+        {/* 规划仪式感条：Today 任务较少时引导从 Inbox 一键纳入 */}
+        {currentView === 'today' && !isGreetingDismissed && todayCount < 3 && inboxCount > 0 && (
+          <div className="mx-6 mb-3 p-3 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-emerald-500/10 border border-amber-500/20 flex items-center justify-between no-drag animate-in fade-in slide-in-from-top-1">
+            <div className="flex items-center space-x-2 text-xs text-amber-700 dark:text-amber-300 min-w-0 pr-2">
+              <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="truncate">
+                {new Date().getHours() < 12 ? '早晨好！' : new Date().getHours() < 18 ? '下午好！' : '晚上好！'}
+                Inbox 还有 <b>{inboxCount}</b> 项待整理任务，挑选 1~2 项纳入今日执行？
+              </span>
             </div>
-            <button
-              onClick={() => setCurrentView('inbox')}
-              className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-semibold rounded-lg flex items-center space-x-1 transition-colors"
-            >
-              <span>前往挑选</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
+            <div className="flex items-center space-x-2 shrink-0">
+              <button
+                onClick={() => setCurrentView('inbox')}
+                className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 active:bg-amber-500/40 text-amber-800 dark:text-amber-200 text-xs font-semibold rounded-lg flex items-center space-x-1 transition-colors cursor-pointer"
+              >
+                <span>前往挑选</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+              <button
+                onClick={() => {
+                  setIsGreetingDismissed(true)
+                  sessionStorage.setItem('taskflow_greeting_dismissed', 'true')
+                }}
+                className="p-1 rounded-md text-amber-600/70 hover:text-amber-800 dark:text-amber-300/70 dark:hover:text-amber-100 hover:bg-amber-500/15 transition-colors cursor-pointer"
+                title="关闭提示"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1931,6 +1957,7 @@ export const App: React.FC = () => {
               <>
                 <WeekGroupedList
                   tasks={hasMultiWeekStructure ? filteredTasks : displayedTasks}
+                  searchQuery={searchQuery}
                   onToggleComplete={handleToggleComplete}
                   onToggleToday={handleToggleToday}
                   onDelete={handleDeleteTask}

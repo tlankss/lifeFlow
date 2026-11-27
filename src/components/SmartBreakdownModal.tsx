@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   X,
   Sparkles,
@@ -91,6 +91,29 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   const [hasParsed, setHasParsed] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
+  const [parseError, setParseError] = useState<string | null>(null)
+
+  // Keyboard Shortcuts: Esc to close, Cmd/Ctrl+Enter to parse / submit
+  useEffect(() => {
+    if (!isOpen) return
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault()
+        if (hasParsed && parsedItems.length > 0 && !isSubmitting) {
+          handleBatchSubmit()
+        } else if (!hasParsed && inputText.trim() && !isParsing) {
+          handleParse()
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose, hasParsed, parsedItems, inputText, isParsing, isSubmitting])
 
   // 是否启用 AI 深度解析开关（支持持久化记忆）
   const [enableAI, setEnableAI] = useState(() => {
@@ -116,6 +139,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
     const trimmed = inputText.trim()
     if (!trimmed) return
     setIsParsing(true)
+    setParseError(null)
 
     try {
       // 若开启 AI 且全局设置已配置 Key，则走大模型；若关闭或未配 Key 则走本地离线规则
@@ -137,6 +161,11 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
         })
       }
 
+      if (!result || result.length === 0) {
+        setParseError('未从输入文本中解析出明确的任务项。请检查内容是否包含周次/日期/具体待办，或尝试使用预设范例。')
+        return
+      }
+
       const formatted = result.map((item, idx) => ({
         ...item,
         id: `parsed_${Date.now()}_${idx}`,
@@ -148,8 +177,11 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
       if (formatted.length > 0) {
         setExpandedIndex(0)
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Smart parse error:', err)
+      setParseError(
+        err?.message || '智能拆解遇到异常，请检查 AI 配置（API Key / Base URL）或网络连接，或关闭 AI 深度解析使用内置离线规则。'
+      )
     } finally {
       setIsParsing(false)
     }
@@ -342,11 +374,36 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
             <textarea
               rows={hasParsed ? 3 : 6}
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={(e) => {
+                setInputText(e.target.value)
+                if (parseError) setParseError(null)
+              }}
               placeholder="在此粘贴包含多天排期、周度计划、训练安排或待办清单的文本...&#10;系统将自动提取每天主题、安排具体日期、预估用时并智能拆解子任务动作！"
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#07C160] focus:ring-2 focus:ring-[#07C160]/20 transition-all font-sans leading-relaxed"
             />
           </div>
+
+          {/* Parse Error Notification Banner */}
+          {parseError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start justify-between space-x-2 text-xs text-rose-700 dark:text-rose-300 animate-in fade-in slide-in-from-top-1">
+              <div className="flex items-start space-x-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <p className="font-semibold">{parseError}</p>
+                  <p className="text-[11px] opacity-80 mt-0.5">
+                    提示：可尝试在右上角关闭「AI 深度解析」使用本地极速离线规则，或在设置中检查 API Key 与 Base URL。
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setParseError(null)}
+                className="p-1 rounded-md text-rose-400 hover:text-rose-700 dark:hover:text-rose-200 hover:bg-rose-500/10 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Parse Options Bar */}
           <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-black/5 dark:border-white/5">
@@ -416,6 +473,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>{hasParsed ? '重新解析拆解' : '🚀 开始智能拆解'}</span>
+                  <span className="text-[10px] opacity-75 font-mono ml-0.5">(⌘↵)</span>
                 </>
               )}
             </button>
@@ -604,6 +662,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                   <>
                     <Check className="w-4 h-4 stroke-[2.5]" />
                     <span>一键批量生成 ({selectedCount} 项)</span>
+                    <span className="text-[10px] opacity-75 font-mono ml-0.5">(⌘↵)</span>
                   </>
                 )}
               </button>

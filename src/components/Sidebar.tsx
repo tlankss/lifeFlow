@@ -56,46 +56,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
   syncMessage,
 }) => {
   return (
-    <aside className="w-64 h-full bg-[#F5F5F5] dark:bg-[#181818] border-r border-black/5 dark:border-white/10 flex flex-col pt-9 pb-4 px-3 select-none transition-colors duration-200">
+    <aside className="w-64 h-full bg-[#F5F5F7]/95 dark:bg-[#1A1A1E]/90 backdrop-blur-2xl border-r border-black/[0.06] dark:border-white/10 flex flex-col pt-9 pb-4 px-3 select-none transition-colors duration-200">
       {/* App Header */}
       <div className="px-3 py-2 flex items-center justify-between mb-4">
         <div className="flex items-center space-x-2.5">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-[#07C160] to-[#059B4D] flex items-center justify-center shadow-lg shadow-[#07C160]/20">
+          <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-[#07C160] to-[#05AD56] flex items-center justify-center shadow-md shadow-[#07C160]/25">
             <Sparkles className="w-4 h-4 text-white" />
           </div>
           <div>
-            <h1 className="text-sm font-semibold text-slate-900 dark:text-slate-100 tracking-tight">TaskFlow</h1>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400">职场高效与监督助手</p>
+            <h1 className="text-sm font-semibold text-slate-900 dark:text-slate-100 tracking-tight apple-title-subhead">TaskFlow</h1>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 apple-caption">职场高效与监督助手</p>
           </div>
         </div>
 
         <button
           onClick={() => window.electronAPI?.openDevTools?.()}
           title="打开开发者调试面板 (DevTools) [Cmd+Option+I]"
-          className="p-1.5 rounded-lg text-slate-400 hover:text-[#07C160] hover:bg-black/5 dark:hover:bg-white/5 transition-colors no-drag"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-[#07C160] hover:bg-black/5 dark:hover:bg-white/5 apple-press no-drag"
         >
           <Code2 className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Main Navigation */}
+      {/* Main Navigation with Apple macOS Vibrancy Capsule Pill (§12, §16) */}
       <nav className="space-y-1 mb-4">
         <button
           onClick={() => onSelectView('today')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'today'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <Sun className={`w-4 h-4 ${currentView === 'today' ? 'text-amber-200' : 'text-amber-500'}`} />
+            <Sun className="w-4 h-4 text-amber-500" />
             <span>Today 聚焦清单</span>
           </div>
           {todayCount > 0 && (
             <span
-              className={`text-[11px] px-1.5 py-0.5 rounded-full font-medium ${
-                currentView === 'today' ? 'bg-white/20 text-white' : 'bg-black/5 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+              className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                currentView === 'today' ? 'bg-[#07C160]/15 text-[#07C160] dark:bg-[#07C160]/25 dark:text-[#07C160]' : 'bg-black/5 dark:bg-white/10 text-slate-600 dark:text-slate-400'
               }`}
             >
               {todayCount}
@@ -105,20 +105,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView('inbox')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'inbox'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <Inbox className={`w-4 h-4 ${currentView === 'inbox' ? 'text-white' : 'text-[#07C160]'}`} />
+            <Inbox className="w-4 h-4 text-[#07C160]" />
             <span>Inbox 收集箱</span>
           </div>
           {inboxCount > 0 && (
             <span
-              className={`text-[11px] px-1.5 py-0.5 rounded-full font-medium ${
-                currentView === 'inbox' ? 'bg-white/20 text-white' : 'bg-black/5 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+              className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                currentView === 'inbox' ? 'bg-[#07C160]/15 text-[#07C160] dark:bg-[#07C160]/25 dark:text-[#07C160]' : 'bg-black/5 dark:bg-white/10 text-slate-600 dark:text-slate-400'
               }`}
             >
               {inboxCount}
@@ -128,48 +128,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView('upcoming')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'upcoming'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <Calendar className={`w-4 h-4 ${currentView === 'upcoming' ? 'text-white' : 'text-emerald-500'}`} />
+            <Calendar className="w-4 h-4 text-emerald-500" />
             <span>Upcoming 计划日历</span>
           </div>
         </button>
 
         <button
           onClick={() => onSelectView('completed')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'completed'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <CheckCircle2 className={`w-4 h-4 ${currentView === 'completed' ? 'text-white' : 'text-purple-500'}`} />
+            <CheckCircle2 className="w-4 h-4 text-purple-500" />
             <span>已完成归档</span>
           </div>
         </button>
 
         <button
           onClick={() => onSelectView('reading')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'reading'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <BookOpen className={`w-4 h-4 ${currentView === 'reading' ? 'text-white' : 'text-blue-500'}`} />
+            <BookOpen className="w-4 h-4 text-blue-500" />
             <span>📖 阅读规划书架</span>
           </div>
           {readingCount > 0 && (
             <span
-              className={`text-[11px] px-1.5 py-0.5 rounded-full font-medium ${
-                currentView === 'reading' ? 'bg-white/20 text-white' : 'bg-black/5 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+              className={`text-[11px] px-2 py-0.5 rounded-full font-semibold ${
+                currentView === 'reading' ? 'bg-[#07C160]/15 text-[#07C160] dark:bg-[#07C160]/25 dark:text-[#07C160]' : 'bg-black/5 dark:bg-white/10 text-slate-600 dark:text-slate-400'
               }`}
             >
               {readingCount}
@@ -179,14 +179,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <button
           onClick={() => onSelectView('analytics')}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all no-drag ${
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium apple-press no-drag transition-colors ${
             currentView === 'analytics'
-              ? 'bg-[#07C160] text-white shadow-md shadow-[#07C160]/20 font-semibold'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-white dark:bg-white/[0.1] text-slate-900 dark:text-white font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-black/[0.04] dark:border-white/[0.08]'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <div className="flex items-center space-x-2.5">
-            <Sparkles className={`w-4 h-4 ${currentView === 'analytics' ? 'text-white' : 'text-[#07C160]'}`} />
+            <Sparkles className="w-4 h-4 text-[#07C160]" />
             <span>生产力数据看板</span>
           </div>
         </button>

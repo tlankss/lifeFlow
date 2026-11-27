@@ -30,6 +30,7 @@ interface WeekGroup {
 
 interface WeekGroupedListProps {
   tasks: Task[]
+  searchQuery?: string
   onToggleComplete: (task: Task) => void
   onToggleToday?: (task: Task) => void
   onDelete: (id: string) => void
@@ -98,6 +99,7 @@ function parseTaskWeek(t: Task): { key: string; label: string; weekNum: number; 
 
 export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
   tasks,
+  searchQuery,
   onToggleComplete,
   onToggleToday,
   onDelete,
@@ -206,6 +208,17 @@ export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
       })
     }
   }, [groups])
+
+  // 当搜索栏输入搜索词时：自动展开所有含有搜索匹配任务的分组，搜索清空后不强行覆盖用户状态
+  useEffect(() => {
+    if (searchQuery && searchQuery.trim().length > 0 && groups.length > 0) {
+      const expanded: Record<string, boolean> = {}
+      groups.forEach((g) => {
+        expanded[g.key] = true
+      })
+      setExpandedWeeks(expanded)
+    }
+  }, [searchQuery, groups])
 
   // 切换折叠单个周
   const toggleWeekExpand = (weekKey: string) => {

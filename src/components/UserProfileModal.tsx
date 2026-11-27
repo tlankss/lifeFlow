@@ -15,6 +15,7 @@ interface UserProfileModalProps {
   onTasksSynced: (mergedTasks: Task[]) => void
   onTriggerSync?: () => Promise<void>
   initialTab?: 'profile' | 'sync' | 'ai' | 'badges'
+  onAuthStateChange?: (user: any | null) => void
 }
 
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
@@ -29,6 +30,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onTasksSynced,
   onTriggerSync,
   initialTab,
+  onAuthStateChange,
 }) => {
   const [activeTab, setActiveTab] = useState<'profile' | 'sync' | 'ai' | 'badges'>(initialTab || 'sync')
   const [name, setName] = useState(userProfile?.name || 'Alex 职场极客')
@@ -132,11 +134,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     try {
       const u = await getCurrentUser()
       setCurrentCloudUser(u)
+      onAuthStateChange?.(u)
       if (u?.email) {
         setEmail(u.email)
       }
     } catch {
       setCurrentCloudUser(null)
+      onAuthStateChange?.(null)
     }
   }
 
@@ -278,6 +282,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
           setAuthError('该邮箱已被注册，请直接点击“去登录”；若登录仍报错，说明账号尚未通过邮箱确认。')
         } else if (res.user) {
           setCurrentCloudUser(res.user)
+          onAuthStateChange?.(res.user)
           onSaveProfile({ email: res.user.email, name: name || res.user.email?.split('@')[0] })
           setSyncStatus('注册成功！已自动关联云端账号')
         }
@@ -285,6 +290,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         const res = await signInWithEmail(cleanEmail, cleanPassword)
         if (res.user) {
           setCurrentCloudUser(res.user)
+          onAuthStateChange?.(res.user)
           onSaveProfile({ email: res.user.email })
           setSyncStatus('登录成功！准备同步云端数据')
           // 登录后自动触发一次同步
@@ -303,6 +309,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const handleLogout = async () => {
     await signOut()
     setCurrentCloudUser(null)
+    onAuthStateChange?.(null)
     setSyncStatus('已退出云端账号，本地数据依然安全保留')
   }
 

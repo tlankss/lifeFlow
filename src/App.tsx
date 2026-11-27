@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight, X, Activity, Blocks } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { TaskItem } from './components/TaskItem'
 import { TaskModal } from './components/TaskModal'
@@ -14,12 +14,15 @@ import { CalendarView } from './components/CalendarView'
 import { CompletedArchiveView } from './components/CompletedArchiveView'
 import { WeekGroupedList } from './components/WeekGroupedList'
 import { UserProfileModal } from './components/UserProfileModal'
+import { ModuleStoreModal } from './components/ModuleStoreModal'
 import { ReadingView } from './components/reading/ReadingView'
 import { ReadingPlanModal } from './components/reading/ReadingPlanModal'
 import { ReadingProgressModal } from './components/reading/ReadingProgressModal'
 import { BookNotesModal } from './components/reading/BookNotesModal'
 import { BookReaderModal } from './components/reading/BookReaderModal'
-import { Task, SubTask, Project, ViewMode, LayoutMode, UserProfile, UserStats, Book, ReadingPlan, ReadingDailySchedule } from './types'
+import { RunningView } from './components/running/RunningView'
+import { RunningLogModal } from './components/running/RunningLogModal'
+import { Task, SubTask, Project, ViewMode, LayoutMode, UserProfile, UserStats, Book, ReadingPlan, ReadingDailySchedule, ModuleId, RunningPlan } from './types'
 import {
   tasksApi,
   cloudAddTask,
@@ -61,6 +64,7 @@ const allowedLayoutsByView: Record<ViewMode, LayoutMode[]> = {
   completed: [],
   analytics: [],
   reading: [],
+  running: [],
 }
 
 const getTodayDateStr = (): string => {
@@ -122,6 +126,7 @@ export const App: React.FC = () => {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
   const [isUserProfileModalOpen, setIsUserProfileModalOpen] = useState(false)
   const [userProfileTab, setUserProfileTab] = useState<'profile' | 'sync' | 'ai' | 'badges'>('sync')
+  const [cloudUser, setCloudUser] = useState<any | null>(null)
 
   const [activeTimerTask, setActiveTimerTask] = useState<Task | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -181,6 +186,57 @@ export const App: React.FC = () => {
     book: Book
     plan?: ReadingPlan | null
   } | null>(null)
+
+  // 模块化工作台配置 (用户可按需装载/卸载功能区)
+  const [enabledModules, setEnabledModules] = useState<ModuleId[]>(() => {
+    try {
+      const saved = localStorage.getItem('taskflow_enabled_modules')
+      return saved ? JSON.parse(saved) : ['reading', 'running', 'analytics']
+    } catch {
+      return ['reading', 'running', 'analytics']
+    }
+  })
+  const [isModuleStoreOpen, setIsModuleStoreOpen] = useState(false)
+  const [todayDomainFilter, setTodayDomainFilter] = useState<'all' | 'normal' | 'reading' | 'running'>('all')
+
+  // Running Domain State (跑步与体能空间)
+  const [runningPlans, setRunningPlans] = useState<RunningPlan[]>(() => {
+    try {
+      const saved = localStorage.getItem('taskflow_running_plans')
+      return saved ? JSON.parse(saved) : []
+    } catch {
+      return []
+    }
+  })
+  const [weeklyGoalKm, setWeeklyGoalKm] = useState<number>(() => {
+    const saved = localStorage.getItem('taskflow_weekly_goal_km')
+    return saved ? Number(saved) || 20 : 20
+  })
+  const [isRunningLogModalOpen, setIsRunningLogModalOpen] = useState(false)
+  const [activeRunningTask, setActiveRunningTask] = useState<Task | null>(null)
+
+  useEffect(() => {
+    localStorage.setItem('taskflow_enabled_modules', JSON.stringify(enabledModules))
+  }, [enabledModules])
+
+  useEffect(() => {
+    localStorage.setItem('taskflow_running_plans', JSON.stringify(runningPlans))
+  }, [runningPlans])
+
+  useEffect(() => {
+    localStorage.setItem('taskflow_weekly_goal_km', String(weeklyGoalKm))
+  }, [weeklyGoalKm])
+
+  const handleToggleModule = (moduleId: ModuleId) => {
+    setEnabledModules((prev) => {
+      const exists = prev.includes(moduleId)
+      const next = exists ? prev.filter((m) => m !== moduleId) : [...prev, moduleId]
+      if (exists && currentView === moduleId) {
+        setCurrentView('today')
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     localStorage.setItem('taskflow_books', JSON.stringify(books))
@@ -284,6 +340,7 @@ export const App: React.FC = () => {
 
       try {
         const u = await getCurrentUser()
+        setCloudUser(u)
         if (u) {
           await performTasksDeltaSync(false)
         }
@@ -295,7 +352,10 @@ export const App: React.FC = () => {
 
     // 窗口重新聚焦或从系统睡眠唤醒时，静默检测并刷新 Token，杜绝长时间放置后掉登录
     const handleWindowFocus = () => {
-      ensureFreshSession().catch(() => {})
+      ensureFreshSession()
+        .then(() => getCurrentUser())
+        .then((u) => setCloudUser(u))
+        .catch(() => {})
     }
     window.addEventListener('focus', handleWindowFocus)
     return () => {
@@ -654,6 +714,15 @@ export const App: React.FC = () => {
   // 手动触发云端增量同步（按当前视图智能分级：阅读视图同步书籍，清单视图单独同步任务）
   const handleManualSync = async () => {
     lastScopedFetchRef.current = {}
+    const u = await getCurrentUser()
+    if (!u) {
+      setUserProfileTab('sync')
+      setIsUserProfileModalOpen(true)
+      setSyncMessage('请先登录云端账号')
+      setTimeout(() => setSyncMessage(null), 3000)
+      return
+    }
+    setCloudUser(u)
     if (currentView === 'reading') {
       await performReadingDeltaSync(true)
     } else {
@@ -1265,6 +1334,10 @@ export const App: React.FC = () => {
 
     if (currentView === 'today') {
       const todayStr = getTodayDateStr()
+      if (todayDomainFilter !== 'all') {
+        const tDomain = t.task_type || 'normal'
+        if (tDomain !== todayDomainFilter) return false
+      }
       // 核心原则：Today 聚焦清单只关注今天的内容，绝不展示前面历史完成的任务
       if (t.status === 'completed') {
         if (layoutMode !== 'kanban') return false
@@ -1277,9 +1350,9 @@ export const App: React.FC = () => {
       return t.is_today
     } else if (currentView === 'inbox') {
       if (layoutMode === 'kanban') {
-        return !t.is_today && t.task_type !== 'reading'
+        return !t.is_today && t.task_type !== 'reading' && t.task_type !== 'running'
       }
-      return !t.is_today && t.status !== 'completed' && t.task_type !== 'reading'
+      return !t.is_today && t.status !== 'completed' && t.task_type !== 'reading' && t.task_type !== 'running'
     } else if (currentView === 'upcoming') {
       if (layoutMode === 'kanban') {
         return true
@@ -1597,9 +1670,121 @@ export const App: React.FC = () => {
     }
   }
 
-  const todayCount = tasks.filter((t) => t.is_today && t.status !== 'completed').length
-  const inboxCount = tasks.filter((t) => !t.is_today && t.status !== 'completed' && t.task_type !== 'reading').length
+  // 跑步模块：新增或完成单次跑步打卡
+  const handleSaveRunningTask = async (taskData: Partial<Task>, existingTaskId?: string) => {
+    const now = new Date().toISOString()
+    if (existingTaskId) {
+      const updates: Partial<Task> = { ...taskData, updated_at: now }
+      if (window.electronAPI) {
+        await window.electronAPI.updateTask(existingTaskId, updates)
+      }
+      setTasks((prev) => prev.map((t) => (t.id === existingTaskId ? { ...t, ...updates } : t)))
+      cloudUpdateTask(existingTaskId, updates)
+    } else {
+      const newTaskPayload: Partial<Task> = {
+        ...taskData,
+        created_at: now,
+        updated_at: now,
+        task_type: 'running',
+      }
+      if (window.electronAPI) {
+        const created = await window.electronAPI.addTask(newTaskPayload)
+        const fullCreated: Task = { ...created, ...newTaskPayload, id: created.id }
+        setTasks((prev) => [fullCreated, ...prev])
+        cloudAddTask(fullCreated)
+      } else {
+        const fallback: Task = {
+          id: `run_${Date.now()}`,
+          title: newTaskPayload.title || '跑步训练',
+          priority: newTaskPayload.priority || 'p2',
+          project_id: newTaskPayload.project_id || 'life',
+          estimated_minutes: newTaskPayload.estimated_minutes || 30,
+          actual_minutes: newTaskPayload.actual_minutes || 0,
+          due_date: newTaskPayload.due_date || getTodayDateStr(),
+          is_today: Boolean(newTaskPayload.is_today),
+          status: newTaskPayload.status || 'todo',
+          created_at: now,
+          updated_at: now,
+          completed_at: newTaskPayload.completed_at,
+          output_notes: newTaskPayload.output_notes,
+          notes: newTaskPayload.notes,
+          task_type: 'running',
+          running_meta: newTaskPayload.running_meta,
+        }
+        setTasks((prev) => [fallback, ...prev])
+        cloudAddTask(fallback)
+      }
+    }
+  }
+
+  // 跑步模块：一键生成科学跑步周课表并同步至 Today 与日历
+  const handleGenerateRunningPlanTasks = async (planTitle: string, workouts: Partial<Task>[]) => {
+    const now = new Date().toISOString()
+    const newPlan: RunningPlan = {
+      id: `rplan_${Date.now()}`,
+      title: planTitle,
+      goal_type: '5k',
+      weekly_target_km: weeklyGoalKm,
+      start_date: getTodayDateStr(),
+      target_end_date: workouts[workouts.length - 1]?.due_date || getTodayDateStr(),
+      status: 'active',
+      created_at: now,
+    }
+    setRunningPlans((prev) => [newPlan, ...prev])
+    await handleBatchAddTasks(workouts)
+  }
+
+  // 私有数据保险箱：导入全量 JSON 备份恢复
+  const handleImportBackup = async (backup: {
+    tasks?: Task[]
+    books?: Book[]
+    readingPlans?: ReadingPlan[]
+    runningPlans?: RunningPlan[]
+    enabledModules?: ModuleId[]
+  }) => {
+    if (backup.enabledModules) setEnabledModules(backup.enabledModules)
+    if (backup.books) setBooks(backup.books)
+    if (backup.readingPlans) setReadingPlans(backup.readingPlans)
+    if (backup.runningPlans) setRunningPlans(backup.runningPlans)
+    if (backup.tasks && backup.tasks.length > 0) {
+      setTasks(backup.tasks)
+      if (window.electronAPI?.addTasks) {
+        await window.electronAPI.addTasks(backup.tasks)
+      }
+    }
+  }
+
+  const todayAllActiveTasks = tasks.filter((t) => t.is_today && t.status !== 'completed')
+  const todayCount = todayAllActiveTasks.length
+  const todayNormalCount = todayAllActiveTasks.filter((t) => !t.task_type || t.task_type === 'normal').length
+  const todayReadingCount = todayAllActiveTasks.filter((t) => t.task_type === 'reading').length
+  const todayRunningCount = todayAllActiveTasks.filter((t) => t.task_type === 'running').length
+
+  const inboxCount = tasks.filter(
+    (t) => !t.is_today && t.status !== 'completed' && t.task_type !== 'reading' && t.task_type !== 'running'
+  ).length
   const completedTasks = tasks.filter((t) => t.status === 'completed')
+
+  // 本周累计跑量 (显示在侧边栏跑步空间徽章)
+  const runningWeeklyKm = useMemo(() => {
+    const now = new Date()
+    const dayOfWeek = now.getDay() === 0 ? 7 : now.getDay()
+    const monday = new Date(now)
+    monday.setDate(now.getDate() - (dayOfWeek - 1))
+    const mondayStr = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`
+    return Number(
+      tasks
+        .filter((t) => t.task_type === 'running' && t.status === 'completed')
+        .reduce((acc, r) => {
+          const dStr = (r.completed_at ? r.completed_at.slice(0, 10) : r.due_date) || ''
+          if (dStr >= mondayStr) {
+            return acc + Number(r.running_meta?.actual_distance_km || r.running_meta?.target_distance_km || 0)
+          }
+          return acc
+        }, 0)
+        .toFixed(1)
+    )
+  }, [tasks])
 
   return (
     <div className="flex h-screen w-screen bg-[#EDEDED] dark:bg-[#111111] text-[#191919] dark:text-[#EDEDED] font-sans overflow-hidden transition-colors duration-200">
@@ -1620,8 +1805,15 @@ export const App: React.FC = () => {
         todayCount={todayCount}
         inboxCount={inboxCount}
         readingCount={readingPlans.filter((p) => p.status === 'active').length}
+        runningWeeklyKm={runningWeeklyKm}
+        enabledModules={enabledModules}
+        onOpenModuleStore={() => setIsModuleStoreOpen(true)}
         userProfile={userProfile}
-        onOpenProfileModal={() => setIsUserProfileModalOpen(true)}
+        cloudUser={cloudUser}
+        onOpenProfileModal={() => {
+          setUserProfileTab('sync')
+          setIsUserProfileModalOpen(true)
+        }}
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -1657,7 +1849,13 @@ export const App: React.FC = () => {
               {currentView === 'reading' && (
                 <>
                   <BookOpen className="w-5 h-5 text-blue-500 shrink-0" />
-                  <span className="truncate">📖 阅读规划与书架</span>
+                  <span className="truncate">📖 阅读规划与私有书库</span>
+                </>
+              )}
+              {currentView === 'running' && (
+                <>
+                  <Activity className="w-5 h-5 text-orange-500 shrink-0" />
+                  <span className="truncate">🏃 跑步与体能训练空间</span>
                 </>
               )}
               {currentView === 'completed' && (
@@ -1666,7 +1864,7 @@ export const App: React.FC = () => {
                   <span className="truncate">已完成归档战报</span>
                 </>
               )}
-              {currentView === 'analytics' && <span className="truncate">生产力数据动态看板</span>}
+              {currentView === 'analytics' && <span className="truncate">📊 全维生产力数据看板</span>}
               {currentView === 'project' && (
                 <span className="truncate">
                   项目: {projects.find((p) => p.id === selectedProjectId)?.name || '详细清单'}
@@ -1674,12 +1872,13 @@ export const App: React.FC = () => {
               )}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md">
-              {currentView === 'today' && '早晨规划好的优先事项，保持高压集中突破'}
+              {currentView === 'today' && '汇聚所有已装载功能区的今日优先行动，一处聚焦突破'}
               {currentView === 'inbox' && '暂存的闪念与待整理工作，随时一键移入 Today 或归类'}
-              {currentView === 'upcoming' && '全月日期视角的任务安排与色彩归类看板'}
-              {currentView === 'reading' && 'AI 拍照多模态识页提取章节目录，科学排期并同步到 TaskFlow 待办流'}
-              {currentView === 'analytics' && '聚合历史投入用时、分类占比与完成效率'}
-              {currentView === 'completed' && '您的历史工作成果沉淀，随时生成 AI 周报'}
+              {currentView === 'upcoming' && '全月日期视角的任务、阅读与跑步课表看板'}
+              {currentView === 'reading' && 'AI 识页拆解目录，科学排期并自动投递至 Today 今日清单'}
+              {currentView === 'running' && '周跑量目标环、AI 科学训练课表生成与配速心率体感打卡'}
+              {currentView === 'analytics' && '聚合历史工作、阅读与体能投入用时及完成效率'}
+              {currentView === 'completed' && '您的历史工作与自律生活成果沉淀，随时生成 AI 战报'}
             </p>
           </div>
 
@@ -1766,6 +1965,17 @@ export const App: React.FC = () => {
                 <Plus className="w-4 h-4 shrink-0" />
                 <span className="whitespace-nowrap">新建阅读规划</span>
               </button>
+            ) : currentView === 'running' ? (
+              <button
+                onClick={() => {
+                  setActiveRunningTask(null)
+                  setIsRunningLogModalOpen(true)
+                }}
+                className="h-8 px-3.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-semibold shadow-apple-card shadow-orange-500/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">记录跑步 / 排课</span>
+              </button>
             ) : (
               <div className="flex items-center space-x-2 shrink-0">
                 <button
@@ -1836,8 +2046,97 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {/* Today 跨模块领域过滤胶囊栏 (Centralized Today, Modular Domains) */}
+        {currentView === 'today' && (
+          <div className="mx-6 mt-3 mb-1 flex items-center justify-between flex-wrap gap-2 no-drag select-none">
+            <div className="flex items-center p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.04] dark:border-white/[0.06] space-x-1">
+              <button
+                onClick={() => setTodayDomainFilter('all')}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold apple-press-subtle transition-all ${
+                  todayDomainFilter === 'all'
+                    ? 'bg-white dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                全部今日事项 ({todayCount})
+              </button>
+              <button
+                onClick={() => setTodayDomainFilter('normal')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
+                  todayDomainFilter === 'normal'
+                    ? 'bg-white dark:bg-white/[0.16] text-[#07C160] font-semibold shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                📋 核心任务 ({todayNormalCount})
+              </button>
+              {enabledModules.includes('reading') && (
+                <button
+                  onClick={() => setTodayDomainFilter('reading')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
+                    todayDomainFilter === 'reading'
+                      ? 'bg-white dark:bg-white/[0.16] text-blue-600 dark:text-blue-400 font-semibold shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  📖 阅读 ({todayReadingCount})
+                </button>
+              )}
+              {enabledModules.includes('running') && (
+                <button
+                  onClick={() => setTodayDomainFilter('running')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
+                    todayDomainFilter === 'running'
+                      ? 'bg-white dark:bg-white/[0.16] text-orange-600 dark:text-orange-400 font-semibold shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  🏃 跑步 ({todayRunningCount})
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-2">
+              {enabledModules.includes('running') && (
+                <button
+                  onClick={() => {
+                    setActiveRunningTask(null)
+                    setIsRunningLogModalOpen(true)
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 text-[11px] font-semibold flex items-center space-x-1 apple-press cursor-pointer"
+                >
+                  <Activity className="w-3 h-3" />
+                  <span>+ 跑步打卡</span>
+                </button>
+              )}
+              <button
+                onClick={() => setIsModuleStoreOpen(true)}
+                className="px-2.5 py-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-slate-600 dark:text-slate-300 text-[11px] font-medium flex items-center space-x-1 apple-press-subtle cursor-pointer"
+              >
+                <Blocks className="w-3 h-3 text-[#07C160]" />
+                <span>配置功能模块</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Dynamic Views Rendering */}
-        {currentView === 'reading' ? (
+        {currentView === 'running' ? (
+          <RunningView
+            tasks={tasks}
+            runningPlans={runningPlans}
+            weeklyGoalKm={weeklyGoalKm}
+            onUpdateWeeklyGoalKm={setWeeklyGoalKm}
+            onOpenLogModal={(runTask) => {
+              setActiveRunningTask(runTask || null)
+              setIsRunningLogModalOpen(true)
+            }}
+            onGeneratePlanTasks={handleGenerateRunningPlanTasks}
+            onToggleToday={handleToggleToday}
+            onStartTimer={handleToggleTimer}
+            onDeleteTask={handleDeleteTask}
+          />
+        ) : currentView === 'reading' ? (
           <ReadingView
             books={books}
             plans={readingPlans}
@@ -1859,7 +2158,14 @@ export const App: React.FC = () => {
             onStartReading={(book, plan) => setActiveReadingSession({ book, plan: plan || null })}
           />
         ) : currentView === 'analytics' ? (
-          <AnalyticsView tasks={tasks} projects={projects} />
+          <AnalyticsView
+            tasks={tasks}
+            projects={projects}
+            books={books}
+            readingPlans={readingPlans}
+            enabledModules={enabledModules}
+            onOpenAIReport={() => setIsAIReportOpen(true)}
+          />
         ) : currentView === 'completed' ? (
           <CompletedArchiveView
             completedTasks={completedTasks}
@@ -1870,6 +2176,7 @@ export const App: React.FC = () => {
           <CalendarView
             tasks={tasks}
             projects={projects}
+            enabledModules={enabledModules}
             onSelectDateTask={(dateStr) => {
               setEditingTask(null)
               setTargetDateForNewTask(dateStr)
@@ -1880,6 +2187,11 @@ export const App: React.FC = () => {
               setEditingTask(task)
               setIsTaskModalOpen(true)
             }}
+            onOpenRunningLog={(task) => {
+              setActiveRunningTask(task)
+              setIsRunningLogModalOpen(true)
+            }}
+            onOpenReadingProgress={(task) => setActiveProgressTask(task)}
             onMonthChange={(year, month) => loadCalendarMonthTasksScoped(year, month)}
           />
         ) : layoutMode === 'kanban' ? (
@@ -1969,6 +2281,10 @@ export const App: React.FC = () => {
                   activeTimerTaskId={activeTimerTask?.id}
                   onOpenReadingProgress={(task) => setActiveProgressTask(task)}
                   onOpenReader={handleOpenReaderFromTask}
+                  onOpenRunningLog={(task) => {
+                    setActiveRunningTask(task)
+                    setIsRunningLogModalOpen(true)
+                  }}
                   onToggleSubTask={handleToggleSubTask}
                   onUpdateSubTask={handleUpdateSubTask}
                   onDeleteSubTask={handleDeleteSubTask}
@@ -2090,9 +2406,15 @@ export const App: React.FC = () => {
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         tasks={tasks}
+        enabledModules={enabledModules}
         onSelectTask={(task) => {
-          setEditingTask(task)
-          setIsTaskModalOpen(true)
+          if (task.task_type === 'running') {
+            setActiveRunningTask(task)
+            setIsRunningLogModalOpen(true)
+          } else {
+            setEditingTask(task)
+            setIsTaskModalOpen(true)
+          }
         }}
         onSelectView={(view) => setCurrentView(view)}
         onNewTask={() => {
@@ -2102,6 +2424,11 @@ export const App: React.FC = () => {
         }}
         onOpenAIReport={() => setIsAIReportOpen(true)}
         onOpenSmartBreakdown={() => setIsSmartBreakdownOpen(true)}
+        onOpenModuleStore={() => setIsModuleStoreOpen(true)}
+        onOpenRunningLog={() => {
+          setActiveRunningTask(null)
+          setIsRunningLogModalOpen(true)
+        }}
       />
 
       <UserProfileModal
@@ -2114,6 +2441,7 @@ export const App: React.FC = () => {
         theme={theme}
         onThemeChange={(newTheme) => setTheme(newTheme)}
         onSaveProfile={handleSaveProfile}
+        onAuthStateChange={(u) => setCloudUser(u)}
         onTriggerSync={handleManualSync}
         onTasksSynced={(mergedTasks) => {
           setTasks(mergedTasks)
@@ -2121,6 +2449,34 @@ export const App: React.FC = () => {
             window.electronAPI?.updateTask(t.id, t)
           })
         }}
+      />
+
+      <ModuleStoreModal
+        isOpen={isModuleStoreOpen}
+        onClose={() => setIsModuleStoreOpen(false)}
+        enabledModules={enabledModules}
+        onToggleModule={handleToggleModule}
+        onApplyPreset={(modules) => setEnabledModules(modules)}
+        onNavigateToView={(view) => setCurrentView(view)}
+        tasks={tasks}
+        books={books}
+        readingPlans={readingPlans}
+        runningPlans={runningPlans}
+        onImportBackup={handleImportBackup}
+        onOpenCloudConfig={() => {
+          setUserProfileTab('sync')
+          setIsUserProfileModalOpen(true)
+        }}
+      />
+
+      <RunningLogModal
+        isOpen={isRunningLogModalOpen}
+        onClose={() => {
+          setIsRunningLogModalOpen(false)
+          setActiveRunningTask(null)
+        }}
+        task={activeRunningTask}
+        onSaveRunningTask={handleSaveRunningTask}
       />
     </div>
   )

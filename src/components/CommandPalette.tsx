@@ -1,33 +1,54 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { Search, Sun, Inbox, Calendar, CheckCircle2, Sparkles, BarChart2, Plus, ArrowRight } from 'lucide-react'
-import { Task, ViewMode } from '../types'
+import {
+  Search,
+  Sun,
+  Inbox,
+  Calendar,
+  Sparkles,
+  Plus,
+  ArrowRight,
+  Blocks,
+} from 'lucide-react'
+import { Task, ViewMode, ModuleId } from '../types'
+import { ModuleContext } from '../modules/contract'
+import { collectModuleCommandItems } from '../modules/registry'
+import { useModalDismiss } from '../hooks/useModalDismiss'
 
 interface CommandPaletteProps {
   isOpen: boolean
   onClose: () => void
   tasks: Task[]
+  enabledModules?: ModuleId[]
+  moduleContext?: ModuleContext
   onSelectTask: (task: Task) => void
   onSelectView: (view: ViewMode) => void
   onNewTask: () => void
+  onQuickCreateTask?: (rawInput: string) => void
   onOpenAIReport: () => void
   onOpenSmartBreakdown?: () => void
+  onOpenModuleStore?: () => void
+  onOpenRunningLog?: () => void
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   isOpen,
   onClose,
   tasks,
+  enabledModules = ['reading', 'running', 'analytics'],
+  moduleContext,
   onSelectTask,
   onSelectView,
   onNewTask,
+  onQuickCreateTask,
   onOpenAIReport,
   onOpenSmartBreakdown,
+  onOpenModuleStore,
 }) => {
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const listContainerRef = useRef<HTMLDivElement>(null)
+  const { backdropProps } = useModalDismiss({ isOpen, onDismiss: onClose, enableEscape: false })
 
-  // 每次打开面板时自动清空搜索输入，重置选中项
   useEffect(() => {
     if (isOpen) {
       setQuery('')
@@ -35,12 +56,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [isOpen])
 
-  // 当搜索词变化时，选中项重置为第 1 项
   useEffect(() => {
     setSelectedIndex(0)
   }, [query])
-
-  if (!isOpen) return null
 
   const filteredTasks = tasks
     .filter(
@@ -50,71 +68,184 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     )
     .slice(0, 8)
 
-  // 构建扁平化的可选中指令/任务项列表
-  const activeItems = useMemo(() => {
-    if (!query) {
-      const items: { id: string; action: () => void }[] = [
-        {
-          id: 'action_new_task',
-          action: () => {
-            onNewTask()
-            onClose()
-          },
+  const commandGroups = useMemo(() => {
+    const actions: {
+      id: string
+      label: string
+      icon: React.ReactNode
+      shortcut?: string
+      action: () => void
+    }[] = [
+      {
+        id: 'action_new_task',
+        label: '新建核心任务...',
+        icon: <Plus className="w-4 h-4 text-[#10B981]" />,
+        shortcut: '⌘N',
+        action: () => {
+          onNewTask()
+          onClose()
         },
-        {
-          id: 'action_ai_report',
+      },
+    ]
+
+    const pluginCommands = moduleContext ? collectModuleCommandItems(enabledModules, moduleContext) : []
+
+    for (const cmd of pluginCommands) {
+      if (cmd.group === 'actions') {
+        actions.push({
+          id: cmd.id,
+          label: cmd.label,
+          icon: cmd.icon,
           action: () => {
-            onOpenAIReport()
-            onClose()
-          },
-        },
-      ]
-      if (onOpenSmartBreakdown) {
-        items.push({
-          id: 'action_smart_breakdown',
-          action: () => {
-            onOpenSmartBreakdown()
+            cmd.action()
             onClose()
           },
         })
       }
-      items.push(
-        {
-          id: 'view_today',
-          action: () => {
-            onSelectView('today')
-            onClose()
-          },
-        },
-        {
-          id: 'view_inbox',
-          action: () => {
-            onSelectView('inbox')
-            onClose()
-          },
-        },
-        {
-          id: 'view_analytics',
-          action: () => {
-            onSelectView('analytics')
-            onClose()
-          },
-        }
-      )
-      return items
-    } else {
-      return filteredTasks.map((t) => ({
-        id: `task_${t.id}`,
+    }
+
+    if (onOpenModuleStore) {
+      actions.push({
+        id: 'action_module_store',
+        label: '打开模块装配中心 & 私有数据主权保险箱...',
+        icon: <Blocks className="w-4 h-4 text-[#10B981]" />,
         action: () => {
-          onSelectTask(t)
+          onOpenModuleStore()
           onClose()
         },
-      }))
+      })
     }
-  }, [query, filteredTasks, onNewTask, onOpenAIReport, onOpenSmartBreakdown, onSelectView, onSelectTask, onClose])
 
-  // 键盘监听：支持 Esc 退出、Cmd+K 关闭、上下键高亮切换、Enter 确认执行
+    actions.push({
+      id: 'action_ai_report',
+      label: '生成 AI 全维成长战报 / 职场周报',
+      icon: <Sparkles className="w-4 h-4 text-[#10B981]" />,
+      action: () => {
+        onOpenAIReport()
+        onClose()
+      },
+    })
+
+    if (onOpenSmartBreakdown) {
+      actions.push({
+        id: 'action_smart_breakdown',
+        label: '智能长文排期拆解与批量入表...',
+        icon: <Sparkles className="w-4 h-4 text-emerald-500" />,
+        action: () => {
+          onOpenSmartBreakdown()
+          onClose()
+        },
+      })
+    }
+
+    const views: {
+      id: string
+      label: string
+      icon: React.ReactNode
+      shortcut?: string
+      action: () => void
+    }[] = [
+      {
+        id: 'view_today',
+        label: '跳转至 今天（当日聚焦清单）',
+        icon: <Sun className="w-4 h-4 text-amber-500" />,
+        shortcut: '⌘1',
+        action: () => {
+          onSelectView('today')
+          onClose()
+        },
+      },
+      {
+        id: 'view_inbox',
+        label: '跳转至 待整理（灵感暂存箱）',
+        icon: <Inbox className="w-4 h-4 text-[#10B981]" />,
+        shortcut: '⌘2',
+        action: () => {
+          onSelectView('inbox')
+          onClose()
+        },
+      },
+      {
+        id: 'view_upcoming',
+        label: '跳转至 日程表（未来排期日历）',
+        icon: <Calendar className="w-4 h-4 text-sky-400" />,
+        shortcut: '⌘3',
+        action: () => {
+          onSelectView('upcoming')
+          onClose()
+        },
+      },
+    ]
+
+    for (const cmd of pluginCommands) {
+      if (cmd.group === 'views') {
+        views.push({
+          id: cmd.id,
+          label: cmd.label,
+          icon: cmd.icon,
+          action: () => {
+            cmd.action()
+            onClose()
+          },
+        })
+      }
+    }
+
+    return { actions, views }
+  }, [
+    enabledModules,
+    moduleContext,
+    onNewTask,
+    onOpenModuleStore,
+    onOpenAIReport,
+    onOpenSmartBreakdown,
+    onSelectView,
+    onClose,
+  ])
+
+  const trimmedQuery = query.trim().toLowerCase()
+
+  const matchedActions = useMemo(() => {
+    if (!trimmedQuery) return commandGroups.actions
+    return commandGroups.actions.filter((item) => item.label.toLowerCase().includes(trimmedQuery))
+  }, [commandGroups.actions, trimmedQuery])
+
+  const matchedViews = useMemo(() => {
+    if (!trimmedQuery) return commandGroups.views
+    return commandGroups.views.filter((item) => item.label.toLowerCase().includes(trimmedQuery))
+  }, [commandGroups.views, trimmedQuery])
+
+  const activeItems = useMemo(() => {
+    const items: { id: string; action: () => void }[] = [
+      ...matchedActions.map((a) => ({ id: a.id, action: a.action })),
+      ...matchedViews.map((v) => ({ id: v.id, action: v.action })),
+    ]
+    if (trimmedQuery) {
+      items.push(
+        ...filteredTasks.map((t) => ({
+          id: `task_${t.id}`,
+          action: () => {
+            onSelectTask(t)
+            onClose()
+          },
+        }))
+      )
+      if (onQuickCreateTask) {
+        items.push({
+          id: 'quick_create_from_query',
+          action: () => {
+            onQuickCreateTask(query.trim())
+            onClose()
+          },
+        })
+      }
+    }
+    return items
+  }, [trimmedQuery, query, matchedActions, matchedViews, filteredTasks, onSelectTask, onQuickCreateTask, onClose])
+
   useEffect(() => {
+    if (!isOpen) return
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCmdK =
         (e.metaKey || e.ctrlKey) &&
@@ -147,26 +278,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [activeItems, selectedIndex, onClose])
+  }, [isOpen, activeItems, selectedIndex, onClose])
 
-  // 保证当前高亮项在视图中可见
   useEffect(() => {
-    if (!listContainerRef.current) return
+    if (!isOpen || !listContainerRef.current) return
     const activeEl = listContainerRef.current.querySelector<HTMLElement>('[data-selected="true"]')
     if (activeEl) {
       activeEl.scrollIntoView({ block: 'nearest' })
     }
-  }, [selectedIndex])
+  }, [isOpen, selectedIndex])
+
+  if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-black/40 backdrop-blur-xl no-drag animate-apple-fade-in">
-      <div className="w-full max-w-xl apple-glass bg-white/85 dark:bg-[#1E1E1E]/85 border border-white/50 dark:border-white/10 rounded-2xl shadow-apple-modal overflow-hidden flex flex-col animate-apple-spring-in text-slate-900 dark:text-slate-100 transition-colors">
+    <div
+      {...backdropProps}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-black/60 backdrop-blur-md no-drag animate-apple-fade-in"
+    >
+      <div className="w-full max-w-xl ytm-modal rounded-2xl overflow-hidden flex flex-col animate-apple-spring-in text-slate-900 dark:text-white transition-colors">
         {/* Search Input Bar */}
         <div className="px-4 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center space-x-3 bg-transparent">
-          <Search className="w-4 h-4 text-[#07C160] shrink-0" />
+          <Search className="w-4 h-4 text-[#10B981] shrink-0" />
           <input
             type="text"
-            placeholder="键入命令或搜索任务... (按 Esc 退出)"
+            placeholder="键入命令、切换功能区或搜索任务... (按 Esc 退出)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
@@ -177,209 +312,170 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </kbd>
         </div>
 
-        {/* Command Options & Search Results */}
-        <div ref={listContainerRef} className="p-2 overflow-y-auto max-h-[60vh] space-y-3">
-          {/* Actions */}
-          {!query && (
+        {/* Command Options & Hybrid Search Results */}
+        <div ref={listContainerRef} className="p-2 overflow-y-auto max-h-[62vh] space-y-3">
+          {/* Quick Actions (always searchable!) */}
+          {matchedActions.length > 0 && (
             <div className="space-y-1">
               <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
                 快捷动作
               </div>
-              <button
-                data-selected={selectedIndex === 0}
-                onMouseEnter={() => setSelectedIndex(0)}
-                onClick={() => {
-                  onNewTask()
-                  onClose()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                  selectedIndex === 0
-                    ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5">
-                  <Plus className="w-4 h-4 text-[#07C160]" />
-                  <span className="font-medium">新建任务...</span>
-                </div>
-                <div className="flex items-center space-x-1.5">
-                  <kbd className="px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.1] text-[10px] text-slate-500 dark:text-slate-400 font-mono">⌘N</kbd>
-                  {selectedIndex === 0 && (
-                    <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                  )}
-                </div>
-              </button>
-
-              <button
-                data-selected={selectedIndex === 1}
-                onMouseEnter={() => setSelectedIndex(1)}
-                onClick={() => {
-                  onOpenAIReport()
-                  onClose()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                  selectedIndex === 1
-                    ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5">
-                  <Sparkles className="w-4 h-4 text-[#07C160]" />
-                  <span className="font-medium">生成 AI 智能周报</span>
-                </div>
-                <div className="flex items-center space-x-1.5">
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                  {selectedIndex === 1 && (
-                    <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                  )}
-                </div>
-              </button>
-
-              {onOpenSmartBreakdown && (
-                <button
-                  data-selected={selectedIndex === 2}
-                  onMouseEnter={() => setSelectedIndex(2)}
-                  onClick={() => {
-                    onOpenSmartBreakdown()
-                    onClose()
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                    selectedIndex === 2
-                      ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Sparkles className="w-4 h-4 text-emerald-500" />
-                    <span className="font-medium">智能文本拆解与批量入表...</span>
-                  </div>
-                  <div className="flex items-center space-x-1.5">
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                    {selectedIndex === 2 && (
-                      <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                    )}
-                  </div>
-                </button>
-              )}
+              {matchedActions.map((item, idx) => {
+                const isSelected = selectedIndex === idx
+                return (
+                  <button
+                    key={item.id}
+                    data-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={item.action}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle cursor-pointer ${
+                      isSelected
+                        ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2.5">
+                      {item.icon}
+                      <span className="font-medium">{item.label}</span>
+                    </div>
+                    <div className="flex items-center space-x-1.5">
+                      {item.shortcut ? (
+                        <kbd className="px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.1] text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                          {item.shortcut}
+                        </kbd>
+                      ) : (
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                      {isSelected && (
+                        <kbd className="px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[10px] text-[#10B981] font-mono font-medium">
+                          ↵
+                        </kbd>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
             </div>
           )}
 
-          {/* Navigation Shortcuts */}
-          {!query && (
+          {/* Space & View Navigation (always searchable!) */}
+          {matchedViews.length > 0 && (
             <div className="space-y-1">
               <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                视图导航
+                空间与功能区导航
               </div>
-              <button
-                data-selected={selectedIndex === (onOpenSmartBreakdown ? 3 : 2)}
-                onMouseEnter={() => setSelectedIndex(onOpenSmartBreakdown ? 3 : 2)}
-                onClick={() => {
-                  onSelectView('today')
-                  onClose()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                  selectedIndex === (onOpenSmartBreakdown ? 3 : 2)
-                    ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5">
-                  <Sun className="w-4 h-4 text-amber-500" />
-                  <span className="font-medium">跳转至 Today 聚焦清单</span>
-                </div>
-                {selectedIndex === (onOpenSmartBreakdown ? 3 : 2) && (
-                  <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                )}
-              </button>
-
-              <button
-                data-selected={selectedIndex === (onOpenSmartBreakdown ? 4 : 3)}
-                onMouseEnter={() => setSelectedIndex(onOpenSmartBreakdown ? 4 : 3)}
-                onClick={() => {
-                  onSelectView('inbox')
-                  onClose()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                  selectedIndex === (onOpenSmartBreakdown ? 4 : 3)
-                    ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5">
-                  <Inbox className="w-4 h-4 text-[#07C160]" />
-                  <span className="font-medium">跳转至 Inbox 收集箱</span>
-                </div>
-                {selectedIndex === (onOpenSmartBreakdown ? 4 : 3) && (
-                  <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                )}
-              </button>
-
-              <button
-                data-selected={selectedIndex === (onOpenSmartBreakdown ? 5 : 4)}
-                onMouseEnter={() => setSelectedIndex(onOpenSmartBreakdown ? 5 : 4)}
-                onClick={() => {
-                  onSelectView('analytics')
-                  onClose()
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle ${
-                  selectedIndex === (onOpenSmartBreakdown ? 5 : 4)
-                    ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5">
-                  <BarChart2 className="w-4 h-4 text-[#07C160]" />
-                  <span className="font-medium">查看生产力数据看板</span>
-                </div>
-                {selectedIndex === (onOpenSmartBreakdown ? 5 : 4) && (
-                  <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                )}
-              </button>
+              {matchedViews.map((item, vIdx) => {
+                const globalIdx = matchedActions.length + vIdx
+                const isSelected = selectedIndex === globalIdx
+                return (
+                  <button
+                    key={item.id}
+                    data-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(globalIdx)}
+                    onClick={item.action}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition-all apple-press-subtle cursor-pointer ${
+                      isSelected
+                        ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2.5">
+                      {item.icon}
+                      <span className="font-medium">{item.label}</span>
+                    </div>
+                    <div className="flex items-center space-x-1.5">
+                      {item.shortcut && (
+                        <kbd className="px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.1] text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                          {item.shortcut}
+                        </kbd>
+                      )}
+                      {isSelected && (
+                        <kbd className="px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[10px] text-[#10B981] font-mono font-medium">
+                          ↵
+                        </kbd>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
             </div>
           )}
 
-          {/* Search Results */}
-          {query && (
+          {/* Matched Tasks */}
+          {trimmedQuery && (
             <div className="space-y-1">
               <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
                 匹配任务 ({filteredTasks.length})
               </div>
-              {filteredTasks.length === 0 ? (
-                <p className="px-3 py-4 text-xs text-slate-400 dark:text-slate-500 text-center">未找到与 "{query}" 相关的任务</p>
-              ) : (
-                filteredTasks.map((t, idx) => {
-                  const isSelected = selectedIndex === idx
-                  return (
-                    <button
-                      key={t.id}
-                      data-selected={isSelected}
-                      onMouseEnter={() => setSelectedIndex(idx)}
-                      onClick={() => {
-                        onSelectTask(t)
-                        onClose()
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all apple-press-subtle text-left ${
-                        isSelected
-                          ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
-                      }`}
-                    >
-                      <div className="min-w-0 pr-2">
-                        <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{t.title}</p>
-                        {t.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">{t.notes}</p>}
-                      </div>
-                      <div className="flex items-center space-x-1.5 shrink-0">
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-slate-600 dark:text-slate-400 font-medium border border-black/[0.04] dark:border-white/[0.06]">
-                          {t.status === 'completed' ? '已完成' : '待办'}
-                        </span>
-                        {isSelected && (
-                          <kbd className="px-1.5 py-0.5 rounded-md bg-[#07C160]/15 text-[10px] text-[#07C160] font-mono font-medium">↵</kbd>
-                        )}
-                      </div>
-                    </button>
-                  )
-                })
-              )}
+              {filteredTasks.map((t, idx) => {
+                const globalIdx = matchedActions.length + matchedViews.length + idx
+                const isSelected = selectedIndex === globalIdx
+                return (
+                  <button
+                    key={t.id}
+                    data-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(globalIdx)}
+                    onClick={() => {
+                      onSelectTask(t)
+                      onClose()
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all apple-press-subtle text-left cursor-pointer ${
+                      isSelected
+                        ? 'bg-black/[0.08] dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-xs font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-black/[0.04] dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <div className="min-w-0 pr-2">
+                      <p className="font-medium text-slate-900 dark:text-slate-100 truncate">{t.title}</p>
+                      {t.notes && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {t.notes}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center space-x-1.5 shrink-0">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-slate-600 dark:text-slate-400 font-medium border border-black/[0.04] dark:border-white/[0.06]">
+                        {t.status === 'completed' ? '已完成' : '待办'}
+                      </span>
+                      {isSelected && (
+                        <kbd className="px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[10px] text-[#10B981] font-mono font-medium">
+                          ↵
+                        </kbd>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+
+              {onQuickCreateTask && (() => {
+                const createIdx = matchedActions.length + matchedViews.length + filteredTasks.length
+                const isSelected = selectedIndex === createIdx
+                return (
+                  <button
+                    data-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(createIdx)}
+                    onClick={() => {
+                      onQuickCreateTask(query.trim())
+                      onClose()
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition-all apple-press-subtle text-left cursor-pointer border border-dashed border-emerald-500/30 ${
+                      isSelected
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2 min-w-0">
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span className="truncate">直接创建新任务：「{query.trim()}」</span>
+                    </div>
+                    {isSelected && (
+                      <kbd className="px-1.5 py-0.5 rounded-md bg-[#10B981]/20 text-[10px] text-[#10B981] font-mono font-medium shrink-0">
+                        ↵
+                      </kbd>
+                    )}
+                  </button>
+                )
+              })()}
             </div>
           )}
         </div>

@@ -32,6 +32,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.js?url'
 import JSZip from 'jszip'
 import { BookChapter } from '../types'
+import { compressImageDataUrl } from '../services/imageCompression'
 
 // Configure PDF.js worker
 if (typeof window !== 'undefined') {
@@ -150,7 +151,18 @@ async function parseEpub(arrayBuffer: ArrayBuffer, fileName: string): Promise<Pa
       if (coverFile) {
         const base64 = await coverFile.async('base64')
         const mime = coverHref.endsWith('.png') ? 'image/png' : coverHref.endsWith('.webp') ? 'image/webp' : 'image/jpeg'
-        coverUrl = `data:${mime};base64,${base64}`
+        const rawCoverUrl = `data:${mime};base64,${base64}`
+        try {
+          const compressed = await compressImageDataUrl(rawCoverUrl, {
+            maxWidth: 360,
+            maxHeight: 540,
+            quality: 0.78,
+            mimeType: 'image/jpeg',
+          })
+          coverUrl = compressed.dataUrl
+        } catch {
+          coverUrl = rawCoverUrl
+        }
       }
     }
 

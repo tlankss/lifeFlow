@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Book, ReadingPlan, Task, ReadingDailySchedule } from '../../types'
 import { DatePicker } from '../DatePicker'
+import { useModalDismiss } from '../../hooks/useModalDismiss'
 
 interface PlanScheduleModalProps {
   isOpen: boolean
@@ -39,6 +40,7 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
   onStartReading,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'today' | 'completed'>('all')
+  const { backdropProps } = useModalDismiss({ isOpen, onDismiss: onClose })
 
   if (!isOpen) return null
 
@@ -69,19 +71,22 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md no-drag">
-      <div className="w-full max-w-3xl bg-white dark:bg-[#1C1C1E] border border-black/10 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-slate-900 dark:text-slate-100 transition-colors animate-in fade-in zoom-in-95 duration-150">
+    <div
+      {...backdropProps}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md no-drag animate-apple-fade-in"
+    >
+      <div className="w-full max-w-3xl ytm-modal rounded-3xl overflow-hidden flex flex-col max-h-[90vh] text-slate-900 dark:text-white transition-colors animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent dark:from-emerald-950/40 dark:via-slate-900 border-b border-black/5 dark:border-white/10 flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 bg-black/[0.02] dark:bg-white/[0.02] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#07C160]/15 border border-[#07C160]/30 flex items-center justify-center text-[#07C160] shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center text-emerald-400 shrink-0">
               <Calendar className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900 dark:text-white truncate" title={plan.book_title}>
                 《{plan.book_title}》完整排期清单
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
                 共 {scheduleList.length} 个阅读阶段 · 目标完读: {plan.target_end_date} · 每日专注 {plan.daily_minutes}m
               </p>
             </div>
@@ -95,7 +100,7 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
                   onClose()
                   onStartReading(book, plan)
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-md shadow-[#07C160]/20 flex items-center space-x-1.5 transition-all"
+                className="ytm-cta-primary px-3.5 py-1.5 text-xs flex items-center space-x-1.5 transition-all"
                 title="打开电子书直接开始沉浸阅读"
               >
                 <BookOpen className="w-3.5 h-3.5" />
@@ -105,7 +110,7 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+              className="p-1.5 rounded-full text-slate-400 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -113,29 +118,29 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
         </div>
 
         {/* Progress & Filters Bar */}
-        <div className="px-6 py-3 bg-slate-50 dark:bg-slate-900/60 border-b border-black/5 dark:border-white/5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-3 bg-black/[0.015] dark:bg-white/[0.02] border-b border-black/[0.05] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-3 shrink-0">
           {/* Progress bar */}
           <div className="flex items-center space-x-3 min-w-[200px] flex-1 max-w-xs">
             <div className="w-full bg-black/10 dark:bg-white/10 h-2 rounded-full overflow-hidden">
               <div
-                className="h-full bg-[#07C160] rounded-full transition-all duration-300"
+                className="h-full bg-emerald-400 rounded-full transition-all duration-300"
                 style={{ width: `${percentage}%` }}
               />
             </div>
-            <span className="text-xs font-mono font-bold text-[#07C160] shrink-0">
+            <span className="text-xs font-mono font-bold text-emerald-400 shrink-0">
               {percentage}%
             </span>
           </div>
 
           {/* Filter Pills */}
-          <div className="flex items-center space-x-1 p-0.5 bg-black/5 dark:bg-white/5 rounded-xl text-xs font-medium">
+          <div className="flex items-center space-x-1 p-1 bg-black/[0.04] dark:bg-white/[0.06] rounded-full text-xs font-medium">
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-full transition-all ${
                 filterMode === 'all'
-                  ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-xs font-semibold'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               全部 ({scheduleList.length})
@@ -143,10 +148,10 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('pending')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-full transition-all ${
                 filterMode === 'pending'
-                  ? 'bg-white dark:bg-slate-800 text-amber-600 dark:text-amber-400 shadow-xs font-semibold'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               待读 ({scheduleList.length - completedCount})
@@ -154,10 +159,10 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('today')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-full transition-all ${
                 filterMode === 'today'
-                  ? 'bg-white dark:bg-slate-800 text-amber-500 shadow-xs font-semibold'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Today 聚焦
@@ -165,10 +170,10 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('completed')}
-              className={`px-2.5 py-1 rounded-lg transition-all ${
+              className={`px-3 py-1 rounded-full transition-all ${
                 filterMode === 'completed'
-                  ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-xs font-semibold'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                  : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               已打卡 ({completedCount})
@@ -179,7 +184,7 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
         {/* Schedule List Body */}
         <div className="flex-1 p-6 overflow-y-auto space-y-2 select-text">
           {filteredSchedule.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">
+            <div className="py-12 text-center text-xs text-slate-400 dark:text-zinc-500">
               当前筛选条件下暂无章节排期
             </div>
           ) : (
@@ -187,20 +192,19 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
               return (
                 <div
                   key={idx}
-                  className={`p-3 rounded-xl border flex items-center justify-between text-xs transition-all ${
+                  className={`p-3 rounded-2xl border flex items-center justify-between text-xs transition-all ${
                     isCompleted
-                      ? 'bg-slate-100/60 dark:bg-slate-800/40 text-slate-400 border-transparent'
+                      ? 'bg-black/[0.02] dark:bg-white/[0.02] text-slate-400 dark:text-zinc-500 border-transparent'
                       : item.is_buffer_day
-                      ? 'bg-amber-500/10 border-amber-500/20 text-amber-800 dark:text-amber-300'
-                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:border-[#07C160]/40'
+                      ? 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300'
+                      : 'ytm-surface text-slate-800 dark:text-zinc-200 hover:border-white/25'
                   }`}
                 >
                   <div className="flex items-center space-x-3 min-w-0 flex-1 mr-3">
-                    <span className="font-mono text-xs text-slate-400 w-10 shrink-0 font-semibold">
+                    <span className="font-mono text-xs text-slate-400 dark:text-zinc-500 w-10 shrink-0 font-semibold">
                       Day {item.day_index}
                     </span>
 
-                    {/* 现代主流日历选择器 */}
                     <DatePicker
                       value={item.date}
                       onChange={(newDate) => {
@@ -215,7 +219,7 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
 
                     <span
                       className={`font-medium truncate flex-1 min-w-0 cursor-default ${
-                        isCompleted ? 'line-through text-slate-400 dark:text-slate-500' : ''
+                        isCompleted ? 'line-through text-slate-400 dark:text-zinc-500' : ''
                       }`}
                       title={item.chapter_title}
                     >
@@ -224,16 +228,16 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
                   </div>
 
                   <div className="flex items-center space-x-3 shrink-0">
-                    <div className="font-mono text-[11px] text-slate-500">
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
                       {!item.is_buffer_day && (
-                        <span className="bg-black/5 dark:bg-white/5 px-2 py-0.5 rounded font-mono">
+                        <span className="bg-black/[0.04] dark:bg-white/[0.06] px-2 py-0.5 rounded font-mono">
                           P{item.start_page} ~ P{item.end_page} ({item.page_count}页)
                         </span>
                       )}
                     </div>
 
                     {isCompleted ? (
-                      <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+                      <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 text-xs font-semibold">
                         <Check className="w-3.5 h-3.5 stroke-[3]" />
                         <span>已打卡</span>
                       </span>
@@ -242,10 +246,10 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
                         <button
                           type="button"
                           onClick={() => onToggleTodayFromSchedule(plan.id, item)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all ${
+                          className={`px-3 py-1 rounded-full text-xs font-semibold flex items-center space-x-1.5 transition-all ${
                             isToday
-                              ? 'bg-amber-500 text-white shadow-sm shadow-amber-500/20'
-                              : 'bg-white dark:bg-slate-800 hover:bg-[#07C160] hover:text-white border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                              ? 'bg-amber-500 text-white shadow-xs'
+                              : 'ytm-pill-btn'
                           }`}
                           title={isToday ? '当前已加入 Today 今日聚焦，点击移出' : '一键将此阶段加入 Today 待办'}
                         >
@@ -262,8 +266,8 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-black/5 dark:border-white/5 flex items-center justify-between text-xs shrink-0">
-          <span className="text-slate-500 dark:text-slate-400">
+        <div className="px-6 py-3.5 bg-black/[0.02] dark:bg-white/[0.02] border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between text-xs shrink-0">
+          <span className="text-slate-500 dark:text-zinc-400">
             提示：随时点击日期调整各阶段安排；点击「+ 加入 Today」可将当天或急需阅读的章节带入今日聚焦。
           </span>
 
@@ -274,9 +278,9 @@ export const PlanScheduleModal: React.FC<PlanScheduleModalProps> = ({
                 onClose()
                 onOpenNotesModal(book, plan)
               }}
-              className="px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1.5 transition-colors"
+              className="ytm-pill-btn px-3.5 py-1.5 text-xs font-semibold flex items-center space-x-1.5 transition-colors"
             >
-              <FileText className="w-3.5 h-3.5 text-blue-500" />
+              <FileText className="w-3.5 h-3.5 text-sky-400" />
               <span>读后感与笔记</span>
             </button>
           )}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight, X, Activity, Blocks } from 'lucide-react'
+import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, AlignJustify, Kanban, Grid, Calendar as CalendarIcon, Command, Inbox, ArrowRight, CheckCircle2, BookOpen, ChevronLeft, ChevronRight, ChevronDown, RotateCcw, Clock, X, Activity, Blocks } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { TaskItem } from './components/TaskItem'
 import { TaskModal } from './components/TaskModal'
@@ -13,7 +13,7 @@ import { MatrixView } from './components/MatrixView'
 import { CalendarView } from './components/CalendarView'
 import { CompletedArchiveView } from './components/CompletedArchiveView'
 import { WeekGroupedList } from './components/WeekGroupedList'
-import { UserProfileModal } from './components/UserProfileModal'
+import { UserProfileModal, type SettingsTabId } from './components/UserProfileModal'
 import { ModuleStoreModal } from './components/ModuleStoreModal'
 import { ReadingView } from './components/reading/ReadingView'
 import { ReadingPlanModal } from './components/reading/ReadingPlanModal'
@@ -22,7 +22,43 @@ import { BookNotesModal } from './components/reading/BookNotesModal'
 import { BookReaderModal } from './components/reading/BookReaderModal'
 import { RunningView } from './components/running/RunningView'
 import { RunningLogModal } from './components/running/RunningLogModal'
-import { Task, SubTask, Project, ViewMode, LayoutMode, UserProfile, UserStats, Book, ReadingPlan, ReadingDailySchedule, ModuleId, RunningPlan } from './types'
+import { InvestView } from './components/invest/InvestView'
+import { InvestLogModal } from './components/invest/InvestLogModal'
+import { CryptoApiModal } from './components/invest/CryptoApiModal'
+import {
+  computeInvestStats,
+  CRYPTO_SYNC_INTERVAL_MS,
+  formatSignedPnl,
+  INVEST_RISK_NOTIFIED_DATE_KEY,
+  loadEquitySnapshots,
+  loadInvestRecords,
+  loadInvestRiskConfig,
+  saveEquitySnapshots,
+  saveInvestRecords,
+  saveInvestRiskConfig,
+} from './modules/invest/storage'
+import { TodayAIPlannerModal } from './components/TodayAIPlannerModal'
+import { InboxTriageModal } from './components/InboxTriageModal'
+import type { InboxTriageSuggestion, ShutdownDisposition } from './services/taskAI'
+import { Task, SubTask, Project, ViewMode, LayoutMode, UserProfile, UserStats, Book, ReadingPlan, ReadingDailySchedule, ModuleId, RunningPlan, InvestRecord, InvestRiskConfig, CryptoApiAccountPublic, CryptoExchangeId } from './types'
+import { useSlidingIndicator } from './hooks/useSlidingIndicator'
+import { ModuleContext } from './modules/contract'
+import {
+  getEnabledModuleDefs,
+  getModuleById,
+  collectModuleBackupSlices,
+  restoreModuleBackupSlices,
+} from './modules/registry'
+import {
+  loadLocalSyncConfig,
+  saveLocalSyncConfig,
+  mergeLocalSnapshots,
+  parseLocalSnapshot,
+  serializeLocalSnapshot,
+  type LocalSyncConfig,
+  type LocalSyncSnapshot,
+} from './services/localSync'
+import { parseQuickTaskInput } from './lib/quickCaptureParser'
 import {
   tasksApi,
   cloudAddTask,
@@ -51,20 +87,21 @@ import {
 } from './lib/supabase'
 import { getBookBinary, saveBookBinary, deleteBookBinary } from './lib/bookStorage'
 
-// 针对不同视图，仅展示最合理需要的视图切换模式：
-// - Today 聚焦清单: 列表、看板、四象限 (无需整月日历)
-// - Inbox 收集箱: 列表、四象限整理 (暂存项无需看板与月历)
-// - Upcoming 计划日历: 月历网格、日程清单
-// - 分类项目: 列表、看板、四象限
+// 针对不同视图，严格克制地展示符合当前使用场景的布局模式：
+// - 今天: 纯粹清单执行态（移除容易挤压顶栏的看板/四象限图标）
+// - 待整理: 漏斗分流清单（零干扰清空收集箱）
+// - 日程表: 周/月历网格、日程清单
+// - 分类项目: 列表、看板、四象限（项目规划专用）
 const allowedLayoutsByView: Record<ViewMode, LayoutMode[]> = {
-  today: ['list', 'kanban', 'matrix'],
-  inbox: ['list', 'matrix'],
+  today: ['list'],
+  inbox: ['list'],
   upcoming: ['calendar', 'list'],
   project: ['list', 'kanban', 'matrix'],
   completed: [],
   analytics: [],
   reading: [],
   running: [],
+  invest: [],
 }
 
 const getTodayDateStr = (): string => {
@@ -74,6 +111,24 @@ const getTodayDateStr = (): string => {
   const day = String(d.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
+
+const getOffsetDateStr = (offsetDays: number): string => {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const DEFAULT_WEB_PROJECTS: Project[] = [
+  { id: 'work', name: '工作与项目', color: '#10B981' },
+  { id: 'life', name: '个人与成长', color: '#38BDF8' },
+]
+
+const WEB_TASKS_STORAGE_KEY = 'taskflow_web_tasks'
+const WEB_PROJECTS_STORAGE_KEY = 'taskflow_web_projects'
+const WEB_PROFILE_STORAGE_KEY = 'taskflow_web_user_profile'
 
 const sanitizeTasks = (taskList: Task[]): Task[] => {
   const todayStr = getTodayDateStr()
@@ -123,43 +178,23 @@ export const App: React.FC = () => {
 
   const [isAIReportOpen, setIsAIReportOpen] = useState(false)
   const [isSmartBreakdownOpen, setIsSmartBreakdownOpen] = useState(false)
+  const [isTodayPlannerOpen, setIsTodayPlannerOpen] = useState(false)
+  const [todayPlannerMode, setTodayPlannerMode] = useState<'planner' | 'shutdown'>('planner')
+  const [isInboxTriageOpen, setIsInboxTriageOpen] = useState(false)
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
   const [isUserProfileModalOpen, setIsUserProfileModalOpen] = useState(false)
-  const [userProfileTab, setUserProfileTab] = useState<'profile' | 'sync' | 'ai' | 'badges'>('sync')
+  const [userProfileTab, setUserProfileTab] = useState<SettingsTabId>('sync')
   const [cloudUser, setCloudUser] = useState<any | null>(null)
+  const [syncConfig, setSyncConfig] = useState<LocalSyncConfig>(() => loadLocalSyncConfig())
+
+  const handleUpdateSyncConfig = (partial: Partial<LocalSyncConfig>) => {
+    setSyncConfig(saveLocalSyncConfig(partial))
+  }
 
   const [activeTimerTask, setActiveTimerTask] = useState<Task | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [isSyncing, setIsSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
-
-  // 视口精准按需加载与分页状态 (Inbox 分页、已完成分页、日历月度缓存)
-  const [inboxPage, setInboxPage] = useState(1)
-  const [inboxPageSize] = useState(15)
-  const [inboxTotal, setInboxTotal] = useState(0)
-
-  // 紧凑卡片列表视图模式偏好
-  const [isCompactView, setIsCompactView] = useState<boolean>(() => {
-    return localStorage.getItem('taskflow_compact_view') === 'true'
-  })
-  const handleToggleCompact = () => {
-    setIsCompactView((prev) => {
-      const next = !prev
-      localStorage.setItem('taskflow_compact_view', String(next))
-      return next
-    })
-  }
-
-  // 规划仪式感条关闭状态（支持会话级记忆）
-  const [isGreetingDismissed, setIsGreetingDismissed] = useState<boolean>(() => {
-    return sessionStorage.getItem('taskflow_greeting_dismissed') === 'true'
-  })
-
-  const [completedPage, setCompletedPage] = useState(1)
-  const [completedPageSize] = useState(20)
-  const [completedTotal, setCompletedTotal] = useState(0)
-
-  const calendarFetchedMonthsRef = useRef<Set<string>>(new Set())
 
   // Reading Domain State
   const [books, setBooks] = useState<Book[]>(() => {
@@ -191,13 +226,32 @@ export const App: React.FC = () => {
   const [enabledModules, setEnabledModules] = useState<ModuleId[]>(() => {
     try {
       const saved = localStorage.getItem('taskflow_enabled_modules')
-      return saved ? JSON.parse(saved) : ['reading', 'running', 'analytics']
+      const base: ModuleId[] = saved ? JSON.parse(saved) : ['reading', 'running', 'invest', 'analytics']
+      if (!localStorage.getItem('taskflow_invest_auto_enabled')) {
+        localStorage.setItem('taskflow_invest_auto_enabled', 'true')
+        if (!base.includes('invest')) {
+          return [...base, 'invest']
+        }
+      }
+      return base
     } catch {
-      return ['reading', 'running', 'analytics']
+      return ['reading', 'running', 'invest', 'analytics']
     }
   })
   const [isModuleStoreOpen, setIsModuleStoreOpen] = useState(false)
-  const [todayDomainFilter, setTodayDomainFilter] = useState<'all' | 'normal' | 'reading' | 'running'>('all')
+  const [todayDomainFilter, setTodayDomainFilter] = useState<'all' | 'normal' | 'reading' | 'running' | 'invest'>('all')
+
+  // Invest Domain State (投资盈亏与风控复盘)
+  const [investRecords, setInvestRecords] = useState<InvestRecord[]>(() => loadInvestRecords())
+  const [investRiskConfig, setInvestRiskConfig] = useState<InvestRiskConfig>(() => loadInvestRiskConfig())
+  const [isInvestLogModalOpen, setIsInvestLogModalOpen] = useState(false)
+  const [editingInvestRecord, setEditingInvestRecord] = useState<InvestRecord | null>(null)
+  const [activeInvestTask, setActiveInvestTask] = useState<Task | null>(null)
+  const [investInitialDate, setInvestInitialDate] = useState<string | undefined>(undefined)
+  const [cryptoAccounts, setCryptoAccounts] = useState<CryptoApiAccountPublic[]>([])
+  const [isCryptoModalOpen, setIsCryptoModalOpen] = useState(false)
+  const [syncingCryptoId, setSyncingCryptoId] = useState<string | null>(null)
+  const [isSyncingAllCrypto, setIsSyncingAllCrypto] = useState(false)
 
   // Running Domain State (跑步与体能空间)
   const [runningPlans, setRunningPlans] = useState<RunningPlan[]>(() => {
@@ -214,6 +268,33 @@ export const App: React.FC = () => {
   })
   const [isRunningLogModalOpen, setIsRunningLogModalOpen] = useState(false)
   const [activeRunningTask, setActiveRunningTask] = useState<Task | null>(null)
+  const [quickAddTitle, setQuickAddTitle] = useState('')
+  const [isTodayDoneExpanded, setIsTodayDoneExpanded] = useState(false)
+  const [isOnboardingDismissed, setIsOnboardingDismissed] = useState<boolean>(() => {
+    return localStorage.getItem('taskflow_onboarding_dismissed') === 'true'
+  })
+  const [toastState, setToastState] = useState<{
+    id: number
+    message: string
+    onUndo?: () => void
+  } | null>(null)
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingDeletesRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+
+  const showUndoToast = (message: string, onUndo?: () => void) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    const id = Date.now()
+    setToastState({ id, message, onUndo })
+    toastTimerRef.current = setTimeout(() => {
+      setToastState((cur) => (cur?.id === id ? null : cur))
+    }, 5000)
+  }
+
+  const parsedQuickPreview = useMemo(
+    () => (quickAddTitle.trim() ? parseQuickTaskInput(quickAddTitle) : null),
+    [quickAddTitle]
+  )
 
   useEffect(() => {
     localStorage.setItem('taskflow_enabled_modules', JSON.stringify(enabledModules))
@@ -227,9 +308,217 @@ export const App: React.FC = () => {
     localStorage.setItem('taskflow_weekly_goal_km', String(weeklyGoalKm))
   }, [weeklyGoalKm])
 
+  useEffect(() => {
+    saveInvestRecords(investRecords)
+  }, [investRecords])
+
+  useEffect(() => {
+    saveInvestRiskConfig(investRiskConfig)
+  }, [investRiskConfig])
+
+  // 加载已绑定的币圈只读 API 账户
+  useEffect(() => {
+    if (!window.electronAPI?.getCryptoAccounts) return
+    window.electronAPI
+      .getCryptoAccounts()
+      .then((list) => setCryptoAccounts(list || []))
+      .catch(() => {})
+  }, [])
+
+  const todayDateStr = getTodayDateStr()
+
+  // 根据交易所最新净值快照自动计算当日盈亏并写入 InvestRecord
+  const applyCryptoEquitySnapshot = (acc: CryptoApiAccountPublic, equityUsd: number) => {
+    const snapshots = loadEquitySnapshots()
+    // 寻找昨日或更早最近一次快照作为基准；若今日首次绑定，则以今日首次净值为基准
+    const previousSnapshots = snapshots
+      .filter((s) => s.accountId === acc.id && s.date < todayDateStr)
+      .sort((a, b) => b.date.localeCompare(a.date))
+    const todayExistingSnap = snapshots.find(
+      (s) => s.accountId === acc.id && s.date === todayDateStr
+    )
+
+    const baselineEquity =
+      previousSnapshots[0]?.equityUsd ?? todayExistingSnap?.equityUsd ?? equityUsd
+    const deltaUsd = Number((equityUsd - baselineEquity).toFixed(2))
+
+    // 更新今日快照（保留首次基准不变，仅当没有昨日快照时保留今日最早基准）
+    const nowIso = new Date().toISOString()
+    const nextSnapshots = snapshots.filter(
+      (s) => !(s.accountId === acc.id && s.date === todayDateStr)
+    )
+    nextSnapshots.push({
+      accountId: acc.id,
+      date: todayDateStr,
+      equityUsd: previousSnapshots.length > 0 ? equityUsd : baselineEquity,
+      updatedAt: nowIso,
+    })
+    saveEquitySnapshots(nextSnapshots)
+
+    const autoRecordId = `auto_${acc.id}_${todayDateStr}`
+    setInvestRecords((prev) => {
+      const existing = prev.find((r) => r.id === autoRecordId)
+      if (existing) {
+        return prev.map((r) =>
+          r.id === autoRecordId
+            ? {
+                ...r,
+                pnl: deltaUsd,
+                capital_base: equityUsd,
+                needs_review: deltaUsd < 0 && (!r.tags || r.tags.length === 0),
+                updated_at: nowIso,
+              }
+            : r
+        )
+      }
+      const created: InvestRecord = {
+        id: autoRecordId,
+        date: todayDateStr,
+        pnl: deltaUsd,
+        currency: 'USD',
+        market: 'crypto',
+        account_name: acc.label,
+        capital_base: equityUsd,
+        emotion: 'calm',
+        discipline_score: 4,
+        followed_plan: true,
+        tags: [],
+        notes: `API 自动同步净值 $${equityUsd.toLocaleString('en-US')}`,
+        source: 'auto',
+        exchange: acc.exchange,
+        needs_review: deltaUsd < 0,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }
+      return [created, ...prev]
+    })
+  }
+
+  const handleSyncSingleCrypto = async (id: string) => {
+    if (!window.electronAPI?.syncCryptoAccount) return
+    setSyncingCryptoId(id)
+    try {
+      const res = await window.electronAPI.syncCryptoAccount(id)
+      if (res.account) {
+        setCryptoAccounts((prev) => prev.map((a) => (a.id === id ? res.account! : a)))
+      }
+      if (res.success && typeof res.equityUsd === 'number' && res.account) {
+        applyCryptoEquitySnapshot(res.account, res.equityUsd)
+        showUndoToast(`${res.account.label} 同步完成：$${res.equityUsd.toLocaleString('en-US')}`)
+      } else if (res.error) {
+        showUndoToast(`同步失败：${res.error}`)
+      }
+    } finally {
+      setSyncingCryptoId(null)
+    }
+  }
+
+  const handleSyncAllCrypto = async (silent = false) => {
+    if (!window.electronAPI?.syncCryptoAccount || cryptoAccounts.length === 0) return
+    setIsSyncingAllCrypto(true)
+    try {
+      for (const acc of cryptoAccounts) {
+        const res = await window.electronAPI.syncCryptoAccount(acc.id)
+        if (res.account) {
+          setCryptoAccounts((prev) => prev.map((a) => (a.id === acc.id ? res.account! : a)))
+        }
+        if (res.success && typeof res.equityUsd === 'number' && res.account) {
+          applyCryptoEquitySnapshot(res.account, res.equityUsd)
+        }
+      }
+      if (!silent) {
+        showUndoToast('已完成全部币圈账户净值同步')
+      }
+    } finally {
+      setIsSyncingAllCrypto(false)
+    }
+  }
+
+  // 启动自动同步 + 定时轮询（间隔从环境变量 VITE_CRYPTO_SYNC_INTERVAL_MS 读取）
+  useEffect(() => {
+    if (!investRiskConfig.auto_sync_crypto || cryptoAccounts.length === 0) return
+    const timer = setInterval(() => {
+      handleSyncAllCrypto(true)
+    }, CRYPTO_SYNC_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [investRiskConfig.auto_sync_crypto, cryptoAccounts.length])
+
+  // 风控联动自动化：触及单日红线或连亏警戒线时，发送系统通知 + 自动生成今日冷静期任务
+  useEffect(() => {
+    if (!enabledModules.includes('invest')) return
+    const active = investRecords.filter((r) => !r.is_deleted)
+    if (active.length === 0) return
+    const stats = computeInvestStats(active, investRiskConfig, todayDateStr)
+    if (!stats.todayBreachedLimit && !stats.streakBreachedLimit) return
+
+    const alreadyNotifiedDate = localStorage.getItem(INVEST_RISK_NOTIFIED_DATE_KEY)
+    if (alreadyNotifiedDate === todayDateStr) return
+    localStorage.setItem(INVEST_RISK_NOTIFIED_DATE_KEY, todayDateStr)
+
+    const cur = investRiskConfig.default_currency || 'CNY'
+    const reason = stats.todayBreachedLimit
+      ? `今日亏损已达 ${formatSignedPnl(stats.todayPnl, cur)}（触及单日红线）`
+      : `已连续亏损 ${stats.consecutiveLossDays} 天（触及连亏警戒线）`
+
+    if (investRiskConfig.desktop_notify !== false) {
+      window.electronAPI?.notifyInvestRisk?.({
+        title: '⚠️ lifeFlow 投资风控熔断警告',
+        body: `${reason}。请立即停止开新仓，强制进入冷静期复盘！`,
+      })
+      showUndoToast(`风控熔断：${reason}，已触发冷静期保护`)
+    }
+
+    if (investRiskConfig.auto_cooldown_task !== false) {
+      const hasCooldownToday = tasks.some(
+        (t) =>
+          !t.is_deleted &&
+          t.due_date === todayDateStr &&
+          t.task_type === 'invest' &&
+          t.title.includes('风控熔断')
+      )
+      if (!hasCooldownToday) {
+        const nowIso = new Date().toISOString()
+        const cooldownTask: Task = {
+          id: `task_cooldown_${Date.now()}`,
+          title: '🛡️ 触发风控熔断：停止开新仓 · 强制冷静复盘',
+          notes: `${reason}。远离盘面 2 小时，记录亏损归因标签或去跑步/阅读转移注意力。`,
+          priority: 'p1',
+          project_id: 'inbox',
+          estimated_minutes: 15,
+          actual_minutes: 0,
+          due_date: todayDateStr,
+          is_today: true,
+          status: 'todo',
+          created_at: nowIso,
+          updated_at: nowIso,
+          task_type: 'invest',
+          invest_meta: {
+            pnl: stats.todayPnl,
+            currency: cur,
+            followed_plan: false,
+          },
+        }
+        if (window.electronAPI?.addTask) {
+          window.electronAPI
+            .addTask(cooldownTask)
+            .then((created) => setTasks((prev) => [created, ...prev]))
+            .catch(() => setTasks((prev) => [cooldownTask, ...prev]))
+        } else {
+          setTasks((prev) => [cooldownTask, ...prev])
+        }
+      }
+    }
+  }, [investRecords, investRiskConfig, enabledModules, todayDateStr])
+
   const handleToggleModule = (moduleId: ModuleId) => {
     setEnabledModules((prev) => {
       const exists = prev.includes(moduleId)
+      const modDef = getModuleById(moduleId)
+      if (exists) {
+        modDef?.onDisable?.()
+      } else {
+        modDef?.onEnable?.()
+      }
       const next = exists ? prev.filter((m) => m !== moduleId) : [...prev, moduleId]
       if (exists && currentView === moduleId) {
         setCurrentView('today')
@@ -246,6 +535,45 @@ export const App: React.FC = () => {
     localStorage.setItem('taskflow_reading_plans', JSON.stringify(readingPlans))
   }, [readingPlans])
 
+  // 视口精准按需加载与分页状态 (Inbox 分页、已完成分页、日历月度缓存)
+  const [inboxPage, setInboxPage] = useState(1)
+  const [inboxPageSize] = useState(15)
+  const [inboxTotal, setInboxTotal] = useState(0)
+
+  // 紧凑卡片列表视图模式偏好 & 侧边栏折叠状态
+  const [isCompactView, setIsCompactView] = useState<boolean>(() => {
+    return localStorage.getItem('taskflow_compact_view') === 'true'
+  })
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    return localStorage.getItem('taskflow_sidebar_collapsed') === 'true'
+  })
+  const handleToggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      localStorage.setItem('taskflow_sidebar_collapsed', String(next))
+      return next
+    })
+  }
+  const handleToggleCompact = () => {
+    setIsCompactView((prev) => {
+      const next = !prev
+      localStorage.setItem('taskflow_compact_view', String(next))
+      return next
+    })
+  }
+
+  // 规划仪式感条关闭状态（支持会话级记忆）
+  const [isGreetingDismissed, setIsGreetingDismissed] = useState<boolean>(() => {
+    return sessionStorage.getItem('taskflow_greeting_dismissed') === 'true'
+  })
+
+  const [completedPage, setCompletedPage] = useState(1)
+  const [completedPageSize] = useState(20)
+  const [completedTotal, setCompletedTotal] = useState(0)
+
+  const calendarFetchedMonthsRef = useRef<Set<string>>(new Set())
+
+
   // 当前视图所支持的布局模式
   const availableLayouts = allowedLayoutsByView[currentView] || []
 
@@ -256,18 +584,64 @@ export const App: React.FC = () => {
     }
   }, [currentView, availableLayouts, layoutMode])
 
-  // 全局快捷指令面板监听: ⌘K / Ctrl+K (捕获原生键盘事件与 Electron 菜单/IPC 广播)
+  // 全局快捷键监听: ⌘K 指令面板 · ⌘N 新建任务 · ⌘1/2/3 切换视图 · / 聚焦筛选
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      const isCmdK =
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        (e.key.toLowerCase() === 'k' || e.code === 'KeyK')
+      const target = e.target as HTMLElement | null
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
 
-      if (isCmdK) {
+      const isMod = (e.metaKey || e.ctrlKey) && !e.altKey
+      const keyLower = e.key.toLowerCase()
+
+      if (isMod && (keyLower === 'k' || e.code === 'KeyK')) {
         e.preventDefault()
         e.stopPropagation()
         setIsCommandPaletteOpen((prev) => !prev)
+        return
+      }
+
+      if (isMod && (keyLower === 'n' || e.code === 'KeyN')) {
+        e.preventDefault()
+        e.stopPropagation()
+        setIsCommandPaletteOpen(false)
+        setEditingTask(null)
+        setTargetDateForNewTask(undefined)
+        setIsTaskModalOpen(true)
+        return
+      }
+
+      if (isMod && (e.key === '1' || e.key === '2' || e.key === '3')) {
+        e.preventDefault()
+        e.stopPropagation()
+        const viewMap: Record<string, ViewMode> = { '1': 'today', '2': 'inbox', '3': 'upcoming' }
+        const nextView = viewMap[e.key]
+        if (nextView) {
+          setCurrentView(nextView)
+          setSelectedProjectId(undefined)
+          if (nextView === 'upcoming') {
+            setLayoutMode('calendar')
+          } else {
+            setLayoutMode('list')
+          }
+        }
+        return
+      }
+
+      if (isMod && (keyLower === 'b' || e.code === 'KeyB')) {
+        e.preventDefault()
+        e.stopPropagation()
+        handleToggleSidebar()
+        return
+      }
+
+      if (!isMod && !isTyping && e.key === '/') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
       }
     }
 
@@ -288,16 +662,16 @@ export const App: React.FC = () => {
     }
   }, [])
 
-  // Theme effect: synchronize document.documentElement class
+  // Theme effect: synchronize document.documentElement class & native color-scheme
   useEffect(() => {
     const root = document.documentElement
     const applyTheme = () => {
-      if (theme === 'system') {
-        const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-        root.classList.toggle('dark', systemDark)
-      } else {
-        root.classList.toggle('dark', theme === 'dark')
-      }
+      const isDark =
+        theme === 'system'
+          ? window.matchMedia('(prefers-color-scheme: dark)').matches
+          : theme === 'dark'
+      root.classList.toggle('dark', isDark)
+      root.style.colorScheme = isDark ? 'dark' : 'light'
     }
 
     applyTheme()
@@ -307,6 +681,7 @@ export const App: React.FC = () => {
       const media = window.matchMedia('(prefers-color-scheme: dark)')
       const listener = (e: MediaQueryListEvent) => {
         root.classList.toggle('dark', e.matches)
+        root.style.colorScheme = e.matches ? 'dark' : 'light'
       }
       media.addEventListener('change', listener)
       return () => media.removeEventListener('change', listener)
@@ -489,6 +864,19 @@ export const App: React.FC = () => {
     }
   }, [searchQuery])
 
+  const hasLoadedWebStorageRef = useRef(false)
+
+  // Web 模式下自动将最新任务与项目同步至 localStorage，刷新页面不丢失
+  useEffect(() => {
+    if (window.electronAPI || !hasLoadedWebStorageRef.current) return
+    try {
+      localStorage.setItem(WEB_TASKS_STORAGE_KEY, JSON.stringify(tasks))
+      localStorage.setItem(WEB_PROJECTS_STORAGE_KEY, JSON.stringify(projects))
+    } catch (err) {
+      console.error('Failed to persist web state:', err)
+    }
+  }, [tasks, projects])
+
   const loadData = async () => {
     if (window.electronAPI) {
       try {
@@ -506,6 +894,24 @@ export const App: React.FC = () => {
         setUserStats(fetchedStats || null)
       } catch (err) {
         console.error('Failed to load initial data:', err)
+      }
+    } else {
+      try {
+        const rawTasks = localStorage.getItem(WEB_TASKS_STORAGE_KEY)
+        const rawProjects = localStorage.getItem(WEB_PROJECTS_STORAGE_KEY)
+        const rawProfile = localStorage.getItem(WEB_PROFILE_STORAGE_KEY)
+        const parsedTasks: Task[] = rawTasks ? JSON.parse(rawTasks) : []
+        const parsedProjects: Project[] = rawProjects ? JSON.parse(rawProjects) : []
+        const parsedProfile: UserProfile | null = rawProfile ? JSON.parse(rawProfile) : null
+
+        setTasks(sanitizeTasks(Array.isArray(parsedTasks) ? parsedTasks : []))
+        setProjects(Array.isArray(parsedProjects) && parsedProjects.length > 0 ? parsedProjects : DEFAULT_WEB_PROJECTS)
+        setUserProfile(parsedProfile)
+      } catch (err) {
+        console.error('Failed to load web localStorage data:', err)
+        setProjects(DEFAULT_WEB_PROJECTS)
+      } finally {
+        hasLoadedWebStorageRef.current = true
       }
     }
   }
@@ -657,6 +1063,9 @@ export const App: React.FC = () => {
       // 异步主动清洗云端历史残留的 Base64 封面，自动压缩并迁移至 Supabase Storage 静态资源桶
       cleanRemoteBooksBloatedCovers().catch(() => {})
 
+      // 异步主动清洗云端历史残留的 Base64 封面，自动压缩并迁移至 Supabase Storage 静态资源桶
+      cleanRemoteBooksBloatedCovers().catch(() => {})
+
       // 仅在阅读模块请求 books 和 reading_plans
       const delta = await cloudPullReadingDelta(lastSyncTimestamp)
 
@@ -687,6 +1096,7 @@ export const App: React.FC = () => {
       localStorage.setItem('taskflow_reading_last_synced_at', delta.newSyncTimestamp)
       localStorage.setItem('taskflow_reading_has_initial_pushed', 'true')
       lastReadingSyncTimeRef.current = Date.now()
+      lastReadingSyncTimeRef.current = Date.now()
 
       if (isManual) {
         const totalChanges =
@@ -711,8 +1121,122 @@ export const App: React.FC = () => {
     }
   }
 
-  // 手动触发云端增量同步（按当前视图智能分级：阅读视图同步书籍，清单视图单独同步任务）
+  const buildCurrentSnapshotData = (): Omit<LocalSyncSnapshot, 'version' | 'exported_at' | 'app'> => ({
+    tasks,
+    books,
+    readingPlans,
+    runningPlans,
+    enabledModules,
+    moduleSlices: collectModuleBackupSlices(),
+  })
+
+  const applyMergedSnapshot = async (merged: LocalSyncSnapshot) => {
+    if (merged.moduleSlices) restoreModuleBackupSlices(merged.moduleSlices)
+    setEnabledModules(merged.enabledModules)
+    setBooks(merged.books)
+    setReadingPlans(merged.readingPlans)
+    setRunningPlans(merged.runningPlans)
+    setTasks(merged.tasks)
+    if (window.electronAPI?.replaceTasks) {
+      await window.electronAPI.replaceTasks(merged.tasks)
+    } else if (window.electronAPI?.addTasks && merged.tasks.length > 0) {
+      await window.electronAPI.addTasks(merged.tasks)
+    }
+  }
+
+  const handleMergeSnapshot = async (remoteSnapshot: LocalSyncSnapshot) => {
+    const localSnapshot: LocalSyncSnapshot = {
+      version: '2.2.0',
+      exported_at: new Date().toISOString(),
+      ...buildCurrentSnapshotData(),
+    }
+    const { snapshot, syncedAt, stats } = mergeLocalSnapshots(localSnapshot, remoteSnapshot)
+    await applyMergedSnapshot(snapshot)
+    handleUpdateSyncConfig({ lastSyncedAt: syncedAt })
+    return stats
+  }
+
+  const handleTriggerLocalFolderSync = async (overrideFolderPath?: string) => {
+    const folder = overrideFolderPath || syncConfig.folderPath
+    if (!folder) {
+      throw new Error('尚未选择本地同步目录')
+    }
+    if (!window.electronAPI?.readLocalSyncSnapshot || !window.electronAPI?.writeLocalSyncSnapshot) {
+      throw new Error('当前环境不支持直接读写本地目录，请使用快照导入/导出')
+    }
+
+    const localSnapshot: LocalSyncSnapshot = {
+      version: '2.2.0',
+      exported_at: new Date().toISOString(),
+      ...buildCurrentSnapshotData(),
+    }
+
+    const existing = await window.electronAPI.readLocalSyncSnapshot(folder)
+    let resultSnapshot = localSnapshot
+    let stats = { totalTasks: localSnapshot.tasks.length, addedTasks: 0, updatedTasks: 0 }
+    let syncedAt = new Date().toISOString()
+
+    if (existing.exists && existing.content) {
+      const remoteSnapshot = parseLocalSnapshot(existing.content)
+      const merged = mergeLocalSnapshots(localSnapshot, remoteSnapshot)
+      resultSnapshot = merged.snapshot
+      stats = merged.stats
+      syncedAt = merged.syncedAt
+      await applyMergedSnapshot(resultSnapshot)
+    }
+
+    const content = serializeLocalSnapshot(resultSnapshot)
+    await window.electronAPI.writeLocalSyncSnapshot({ folderPath: folder, content })
+    handleUpdateSyncConfig({ folderPath: folder, lastSyncedAt: syncedAt })
+    return stats
+  }
+
+  // 自动本地同步（仅当选择本地模式 + 开启自动同步 + 已绑定目录时防抖写入）
+  useEffect(() => {
+    if (syncConfig.mode !== 'local' || !syncConfig.autoSyncOnChange || !syncConfig.folderPath) return
+    if (!window.electronAPI?.writeLocalSyncSnapshot) return
+    const timer = setTimeout(() => {
+      const content = serializeLocalSnapshot(buildCurrentSnapshotData())
+      window.electronAPI
+        ?.writeLocalSyncSnapshot?.({ folderPath: syncConfig.folderPath, content })
+        .then(() => {
+          setSyncConfig(saveLocalSyncConfig({ lastSyncedAt: new Date().toISOString() }))
+        })
+        .catch((err) => console.warn('Auto local sync error:', err))
+    }, 1500)
+    return () => clearTimeout(timer)
+  }, [tasks, books, readingPlans, runningPlans, enabledModules, syncConfig.mode, syncConfig.autoSyncOnChange, syncConfig.folderPath])
+
+  // 手动触发双向同步（根据当前同步模式分发：本地目录同步 / 私有云 Supabase 增量同步）
   const handleManualSync = async () => {
+    if (syncConfig.mode === 'local') {
+      if (!syncConfig.folderPath || !window.electronAPI?.readLocalSyncSnapshot) {
+        setUserProfileTab('sync')
+        setIsUserProfileModalOpen(true)
+        setSyncMessage('请先配置本地同步目录或快照')
+        setTimeout(() => setSyncMessage(null), 2800)
+        return
+      }
+      setIsSyncing(true)
+      setSyncMessage('正在本地双向同步...')
+      try {
+        const stats = await handleTriggerLocalFolderSync()
+        setSyncMessage(
+          stats.addedTasks + stats.updatedTasks > 0
+            ? `本地同步完成 (+${stats.addedTasks}/↻${stats.updatedTasks})`
+            : '本地同步完成'
+        )
+        setTimeout(() => setSyncMessage(null), 2500)
+      } catch (err) {
+        console.error('Local folder sync error:', err)
+        setSyncMessage('本地同步失败')
+        setTimeout(() => setSyncMessage(null), 3000)
+      } finally {
+        setIsSyncing(false)
+      }
+      return
+    }
+
     lastScopedFetchRef.current = {}
     const u = await getCurrentUser()
     if (!u) {
@@ -906,6 +1430,19 @@ export const App: React.FC = () => {
       cloudAddBook(newBook)
     }
     cloudAddReadingPlan(newPlan)
+
+    // 若封面为 Base64 Data URL，自动后台压缩并上传至 Supabase Storage 静态资源桶
+    if (newBook.cover_url && newBook.cover_url.startsWith('data:image')) {
+      uploadBookCoverToStorage(newBook.id, newBook.cover_url)
+        .then((res) => {
+          if (res.success && res.url) {
+            const cdnUrl = res.url
+            setBooks((prev) => prev.map((b) => (b.id === newBook.id ? { ...b, cover_url: cdnUrl } : b)))
+            cloudUpdateBook(newBook.id, { cover_url: cdnUrl })
+          }
+        })
+        .catch(() => {})
+    }
 
     // 若封面为 Base64 Data URL，自动后台压缩并上传至 Supabase Storage 静态资源桶
     if (newBook.cover_url && newBook.cover_url.startsWith('data:image')) {
@@ -1323,8 +1860,21 @@ export const App: React.FC = () => {
     }
   }
 
-  // Filter tasks based on current view & search query
+  const isTaskInToday = (t: Task) => {
+    if (t.task_type === 'reading' || t.task_type === 'running' || t.task_type === 'invest') {
+      // 领域专项待办（按天排期生成的未来章节或训练课表）：
+      // 只有排期刚好是今日到期，或用户手动置为今天（且排期已到或在今天之前）才进入 Today 聚焦
+      return (
+        (Boolean(t.due_date) && t.due_date === todayDateStr) ||
+        (Boolean(t.is_today) && (!t.due_date || t.due_date <= todayDateStr))
+      )
+    }
+    return Boolean(t.is_today) || (Boolean(t.due_date) && t.due_date === todayDateStr)
+  }
+
+  // Filter tasks based on current view & search query (3-State Orthogonal Core OS)
   const filteredTasks = tasks.filter((t) => {
+    if (t.is_deleted) return false
     if (searchQuery) {
       const matchSearch =
         t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1333,31 +1883,33 @@ export const App: React.FC = () => {
     }
 
     if (currentView === 'today') {
-      const todayStr = getTodayDateStr()
       if (todayDomainFilter !== 'all') {
         const tDomain = t.task_type || 'normal'
         if (tDomain !== todayDomainFilter) return false
       }
-      // 核心原则：Today 聚焦清单只关注今天的内容，绝不展示前面历史完成的任务
+      // 今天：手动加入今天 OR 今日到期；历史完成绝不混入
       if (t.status === 'completed') {
         if (layoutMode !== 'kanban') return false
-        // 看板模式下，只有「今天完成」的任务才可在 Done 列展示为今日成果；历史之前完成的任务彻底排除
         const compDate = t.completed_at
           ? t.completed_at.slice(0, 10)
           : (t.updated_at ? t.updated_at.slice(0, 10) : '')
-        return t.is_today && compDate === todayStr
+        return isTaskInToday(t) && compDate === todayDateStr
       }
-      return t.is_today
+      return isTaskInToday(t)
     } else if (currentView === 'inbox') {
+      // 待整理：严格仅放“未安排具体日期且非独立领域任务”的待办
+      const isUnscheduledNormal =
+        !t.is_today && (!t.due_date || t.due_date === '') && (!t.task_type || t.task_type === 'normal')
       if (layoutMode === 'kanban') {
-        return !t.is_today && t.task_type !== 'reading' && t.task_type !== 'running'
+        return isUnscheduledNormal
       }
-      return !t.is_today && t.status !== 'completed' && t.task_type !== 'reading' && t.task_type !== 'running'
+      return isUnscheduledNormal && t.status !== 'completed'
     } else if (currentView === 'upcoming') {
+      // 日程表：所有已排定日期的未来/待办计划
       if (layoutMode === 'kanban') {
-        return true
+        return Boolean(t.due_date)
       }
-      return t.status !== 'completed'
+      return Boolean(t.due_date) && t.status !== 'completed'
     } else if (currentView === 'completed') {
       return t.status === 'completed'
     } else if (currentView === 'project' && selectedProjectId) {
@@ -1411,13 +1963,12 @@ export const App: React.FC = () => {
     }
     if (window.electronAPI) {
       await window.electronAPI.updateTask(taskId, updates)
-      if (activeTimerTask?.id === taskId && (newStatus === 'completed' || newStatus === 'todo')) {
-        setActiveTimerTask(null)
-      }
-      const updatedTasks = tasks.map((t) => (t.id === taskId ? { ...t, ...updates } : t))
-      setTasks(updatedTasks)
-      cloudUpdateTask(taskId, updates)
     }
+    if (activeTimerTask?.id === taskId && (newStatus === 'completed' || newStatus === 'todo')) {
+      setActiveTimerTask(null)
+    }
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...updates } : t)))
+    cloudUpdateTask(taskId, updates)
   }
 
   // 子任务清单就地勾选联动
@@ -1524,8 +2075,10 @@ export const App: React.FC = () => {
     cloudUpdateTask(taskId, updates)
   }
 
-  // 1. 完成状态切换
+  // 1. 完成状态切换（附带即时撤回保护）
   const handleToggleComplete = async (task: Task) => {
+    const prevStatus = task.status
+    const prevCompletedAt = task.completed_at
     const nextStatus: Task['status'] = task.status === 'completed' ? 'todo' : 'completed'
     const now = new Date().toISOString()
     const updates: Partial<Task> = {
@@ -1535,42 +2088,347 @@ export const App: React.FC = () => {
     }
     if (window.electronAPI) {
       await window.electronAPI.updateTask(task.id, updates)
-      if (activeTimerTask?.id === task.id && nextStatus === 'completed') {
-        setActiveTimerTask(null)
-      }
-      const updatedTasks: Task[] = tasks.map((t) => (t.id === task.id ? { ...t, ...updates } : t))
-      setTasks(updatedTasks)
-      cloudUpdateTask(task.id, updates)
+    }
+    if (activeTimerTask?.id === task.id && nextStatus === 'completed') {
+      setActiveTimerTask(null)
+    }
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...updates } : t)))
+    cloudUpdateTask(task.id, updates)
+
+    if (nextStatus === 'completed') {
+      showUndoToast(`已完成「${task.title}」`, async () => {
+        const revert: Partial<Task> = {
+          status: prevStatus,
+          completed_at: prevCompletedAt,
+          updated_at: new Date().toISOString(),
+        }
+        if (window.electronAPI) await window.electronAPI.updateTask(task.id, revert)
+        setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...revert } : t)))
+        cloudUpdateTask(task.id, revert)
+      })
     }
   }
 
-  // 2. 一键流转到 Today / 移回 Inbox
+  // 2. 一键流转到 今天 / 移回 待整理（保持三态正交边界 + 撤回闭环）
   const handleToggleToday = async (task: Task) => {
-    const nextIsToday = !task.is_today
+    const todayStr = getTodayDateStr()
+    const prevIsToday = task.is_today
+    const prevDueDate = task.due_date
+    const currentlyInToday = Boolean(task.is_today) || task.due_date === todayStr
+    const now = new Date().toISOString()
+    const updates: Partial<Task> = currentlyInToday
+      ? {
+          is_today: false,
+          due_date: task.due_date === todayStr ? '' : task.due_date,
+          updated_at: now,
+        }
+      : {
+          is_today: true,
+          due_date: task.due_date || todayStr,
+          updated_at: now,
+        }
+    if (window.electronAPI) {
+      await window.electronAPI.updateTask(task.id, updates)
+    }
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...updates } : t)))
+    cloudUpdateTask(task.id, updates)
+
+    showUndoToast(
+      currentlyInToday ? `已将「${task.title}」移回待整理` : `已将「${task.title}」加入今天`,
+      async () => {
+        const revert: Partial<Task> = {
+          is_today: prevIsToday,
+          due_date: prevDueDate,
+          updated_at: new Date().toISOString(),
+        }
+        if (window.electronAPI) await window.electronAPI.updateTask(task.id, revert)
+        setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...revert } : t)))
+        cloudUpdateTask(task.id, revert)
+      }
+    )
+  }
+
+  // 2.1 从已完成成果中恢复误勾选任务为待办
+  const handleRestoreTask = async (task: Task) => {
     const now = new Date().toISOString()
     const updates: Partial<Task> = {
-      is_today: nextIsToday,
+      status: 'todo',
+      completed_at: undefined,
       updated_at: now,
     }
     if (window.electronAPI) {
       await window.electronAPI.updateTask(task.id, updates)
-      const updatedTasks = tasks.map((t) => (t.id === task.id ? { ...t, ...updates } : t))
-      setTasks(updatedTasks)
+    }
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...updates } : t)))
+    cloudUpdateTask(task.id, updates)
+  }
+
+  // 2.2 一键将逾期未完成任务顺延到今天（附带批量撤回保护）
+  const handleDeferOverdueToToday = async (overdueList: Task[]) => {
+    if (overdueList.length === 0) return
+    const todayStr = getTodayDateStr()
+    const now = new Date().toISOString()
+    const snapshots = overdueList.map((t) => ({
+      id: t.id,
+      is_today: t.is_today,
+      due_date: t.due_date,
+    }))
+    const overdueIds = new Set(overdueList.map((t) => t.id))
+    setTasks((prev) =>
+      prev.map((t) => (overdueIds.has(t.id) ? { ...t, is_today: true, due_date: todayStr, updated_at: now } : t))
+    )
+    for (const item of overdueList) {
+      const updates: Partial<Task> = { is_today: true, due_date: todayStr, updated_at: now }
+      if (window.electronAPI) {
+        await window.electronAPI.updateTask(item.id, updates)
+      }
+      cloudUpdateTask(item.id, updates)
+    }
+
+    showUndoToast(`已将 ${overdueList.length} 项逾期任务顺延到今天`, async () => {
+      const revertNow = new Date().toISOString()
+      const snapMap = new Map(snapshots.map((s) => [s.id, s]))
+      setTasks((prev) =>
+        prev.map((t) => {
+          const snap = snapMap.get(t.id)
+          return snap ? { ...t, is_today: snap.is_today, due_date: snap.due_date, updated_at: revertNow } : t
+        })
+      )
+      for (const snap of snapshots) {
+        const revert: Partial<Task> = {
+          is_today: snap.is_today,
+          due_date: snap.due_date,
+          updated_at: revertNow,
+        }
+        if (window.electronAPI) await window.electronAPI.updateTask(snap.id, revert)
+        cloudUpdateTask(snap.id, revert)
+      }
+    })
+  }
+
+  // 2.3 为任务排期指定日期（拖拽调期 / 推到明天 / 待整理一键排期）
+  const handleScheduleTaskDate = async (task: Task, targetDateStr: string) => {
+    const todayStr = getTodayDateStr()
+    const prevDueDate = task.due_date
+    const prevIsToday = task.is_today
+    const now = new Date().toISOString()
+    const updates: Partial<Task> = {
+      due_date: targetDateStr,
+      is_today: targetDateStr === todayStr,
+      updated_at: now,
+    }
+    if (window.electronAPI) {
+      await window.electronAPI.updateTask(task.id, updates)
+    }
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...updates } : t)))
+    cloudUpdateTask(task.id, updates)
+
+    const tomorrowStr = getOffsetDateStr(1)
+    const msg =
+      targetDateStr === todayStr
+        ? `已将「${task.title}」排入今天`
+        : targetDateStr === tomorrowStr
+        ? `已将「${task.title}」推迟到明天 · 日程表`
+        : `已将「${task.title}」排期至 ${targetDateStr}`
+
+    showUndoToast(msg, async () => {
+      const revert: Partial<Task> = {
+        due_date: prevDueDate,
+        is_today: prevIsToday,
+        updated_at: new Date().toISOString(),
+      }
+      if (window.electronAPI) await window.electronAPI.updateTask(task.id, revert)
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...revert } : t)))
+      cloudUpdateTask(task.id, revert)
+    })
+  }
+
+  // 2.4 一键推迟到明天（退出今天、精准落入明日日程）
+  const handleDeferToTomorrow = async (task: Task) => {
+    await handleScheduleTaskDate(task, getOffsetDateStr(1))
+  }
+
+  // 2.4.1 直接拖拽任务到侧栏目标入口（今天 / 待整理 / 明天日程）
+  const handleDropTaskToTarget = async (taskId: string, target: 'today' | 'inbox' | 'tomorrow') => {
+    const task = tasks.find((t) => t.id === taskId)
+    if (!task) return
+    if (target === 'today') {
+      await handleScheduleTaskDate(task, getTodayDateStr())
+    } else if (target === 'tomorrow') {
+      await handleDeferToTomorrow(task)
+    } else {
+      const prevDueDate = task.due_date
+      const prevIsToday = task.is_today
+      const now = new Date().toISOString()
+      const updates: Partial<Task> = { is_today: false, due_date: '', updated_at: now }
+      if (window.electronAPI) await window.electronAPI.updateTask(task.id, updates)
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...updates } : t)))
       cloudUpdateTask(task.id, updates)
+      showUndoToast(`已将「${task.title}」拖入待整理`, async () => {
+        const revert: Partial<Task> = {
+          due_date: prevDueDate,
+          is_today: prevIsToday,
+          updated_at: new Date().toISOString(),
+        }
+        if (window.electronAPI) await window.electronAPI.updateTask(task.id, revert)
+        setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, ...revert } : t)))
+        cloudUpdateTask(task.id, revert)
+      })
     }
   }
 
-  // 3. 删除任务
-  const handleDeleteTask = async (id: string) => {
+  // 2.5 极速回车录入（零弹窗一键入表：支持口语 NLP 解析时长 / !1 / 明天 / 今天）
+  const handleQuickAddTask = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const raw = quickAddTitle.trim()
+    if (!raw) return
+    const parsed = parseQuickTaskInput(raw)
+    const now = new Date().toISOString()
+    const todayStr = getTodayDateStr()
+
+    const defaultIsToday = currentView === 'today'
+    const finalIsToday = parsed.isToday !== undefined ? parsed.isToday : defaultIsToday
+    const finalDueDate =
+      parsed.dueDate !== undefined ? parsed.dueDate : finalIsToday ? todayStr : ''
+
+    const payload: Partial<Task> = {
+      title: parsed.cleanTitle,
+      priority: parsed.priority,
+      project_id: selectedProjectId || projects[0]?.id || 'work',
+      estimated_minutes: parsed.estimatedMinutes,
+      actual_minutes: 0,
+      due_date: finalDueDate,
+      is_today: finalIsToday,
+      status: 'todo',
+      task_type: 'normal',
+      updated_at: now,
+    }
+    setQuickAddTitle('')
     if (window.electronAPI) {
-      await window.electronAPI.deleteTask(id)
-      if (activeTimerTask?.id === id) {
-        setActiveTimerTask(null)
+      const created = await window.electronAPI.addTask(payload)
+      if (created) {
+        setTasks((prev) => [created, ...prev])
+        cloudAddTask(created)
       }
-      const updatedTasks = tasks.filter((t) => t.id !== id)
-      setTasks(updatedTasks)
+    } else {
+      const id =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      const newTask: Task = {
+        id,
+        title: parsed.cleanTitle,
+        priority: parsed.priority,
+        project_id: payload.project_id || 'work',
+        estimated_minutes: parsed.estimatedMinutes,
+        actual_minutes: 0,
+        due_date: finalDueDate,
+        is_today: finalIsToday,
+        status: 'todo',
+        created_at: now,
+        updated_at: now,
+        task_type: 'normal',
+      }
+      setTasks((prev) => [newTask, ...prev])
+      cloudAddTask(newTask)
+    }
+
+    if (parsed.dueDate && parsed.dueDate !== todayStr && currentView !== 'upcoming') {
+      showUndoToast(`已智能识别日期：将「${parsed.cleanTitle}」存入日程表 (${parsed.dueDate})`)
+    } else if (parsed.isToday && currentView === 'inbox') {
+      showUndoToast(`已智能识别「今天」：直达今日待办`)
+    }
+  }
+
+  // 2.6 新手流程教育：一键生成 3 条示范数据体验闭环心流
+  const handleSeedSampleTasks = async () => {
+    const todayStr = getTodayDateStr()
+    const samples: Partial<Task>[] = [
+      {
+        title: '整理本周核心汇报提纲',
+        priority: 'p1',
+        project_id: projects[0]?.id || 'work',
+        estimated_minutes: 45,
+        due_date: todayStr,
+        is_today: true,
+        status: 'todo',
+        task_type: 'normal',
+      },
+      {
+        title: '轻松有氧慢跑 5.0 km',
+        priority: 'p2',
+        project_id: projects[1]?.id || projects[0]?.id || 'life',
+        estimated_minutes: 35,
+        due_date: todayStr,
+        is_today: true,
+        status: 'todo',
+        task_type: 'running',
+        running_meta: {
+          run_type: 'easy',
+          target_distance_km: 5,
+          target_pace: "6'00\"",
+        },
+      },
+      {
+        title: '周末调研智能日程灵感清单（待分配日期）',
+        priority: 'p3',
+        project_id: projects[0]?.id || 'work',
+        estimated_minutes: 20,
+        due_date: '',
+        is_today: false,
+        status: 'todo',
+        task_type: 'normal',
+      },
+    ]
+    await handleBatchAddTasks(samples)
+    showUndoToast('已为你准备好 3 条示例任务（含日间、今晚体能与待整理灵感）')
+  }
+
+  // 3. 删除任务（乐观移除 + 5 秒可撤回保护，防止误删不可逆）
+  const handleDeleteTask = async (id: string) => {
+    const targetIndex = tasks.findIndex((t) => t.id === id)
+    const targetTask = targetIndex >= 0 ? tasks[targetIndex] : null
+
+    if (activeTimerTask?.id === id) {
+      setActiveTimerTask(null)
+    }
+    setTasks((prev) => prev.filter((t) => t.id !== id))
+
+    const existingTimer = pendingDeletesRef.current.get(id)
+    if (existingTimer) clearTimeout(existingTimer)
+
+    const commitDelete = async () => {
+      pendingDeletesRef.current.delete(id)
+      if (window.electronAPI) {
+        await window.electronAPI.deleteTask(id)
+      }
       cloudDeleteTask(id)
     }
+
+    if (!targetTask) {
+      await commitDelete()
+      return
+    }
+
+    const timer = setTimeout(() => {
+      commitDelete()
+    }, 5200)
+    pendingDeletesRef.current.set(id, timer)
+
+    showUndoToast(`已删除「${targetTask.title}」`, () => {
+      const pending = pendingDeletesRef.current.get(id)
+      if (pending) {
+        clearTimeout(pending)
+        pendingDeletesRef.current.delete(id)
+      }
+      setTasks((prev) => {
+        if (prev.some((t) => t.id === id)) return prev
+        const next = [...prev]
+        const insertAt = Math.min(targetIndex, next.length)
+        next.splice(insertAt, 0, targetTask)
+        return next
+      })
+    })
   }
 
   // 4. 保存/新建任务
@@ -1590,6 +2448,39 @@ export const App: React.FC = () => {
             setTasks((prev) => [newTask, ...prev])
             cloudAddTask(newTask)
           }
+        }
+      } else {
+        if (editingTask) {
+          const updates: Partial<Task> = { ...taskData, updated_at: now }
+          const finalTask: Task = { ...editingTask, ...updates }
+          setTasks((prev) => prev.map((t) => (t.id === editingTask.id ? finalTask : t)))
+          cloudUpdateTask(editingTask.id, updates)
+        } else {
+          const id =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+          const newTask: Task = {
+            id,
+            title: taskData.title || '未命名任务',
+            priority: taskData.priority || 'p2',
+            project_id: taskData.project_id || 'work',
+            estimated_minutes: taskData.estimated_minutes ?? 30,
+            actual_minutes: taskData.actual_minutes ?? 0,
+            due_date: taskData.due_date ?? (taskData.is_today ? getTodayDateStr() : ''),
+            is_today: taskData.is_today ?? currentView === 'today',
+            status: taskData.status || 'todo',
+            created_at: now,
+            updated_at: now,
+            output_notes: taskData.output_notes,
+            notes: taskData.notes,
+            subtasks: taskData.subtasks,
+            task_type: taskData.task_type || 'normal',
+            reading_meta: taskData.reading_meta,
+            running_meta: taskData.running_meta,
+          }
+          setTasks((prev) => [newTask, ...prev])
+          cloudAddTask(newTask)
         }
       }
     } catch (err) {
@@ -1667,6 +2558,25 @@ export const App: React.FC = () => {
       if (updated) {
         setUserProfile(updated)
       }
+    } else {
+      setUserProfile((prev) => {
+        const merged: UserProfile = {
+          id: prev?.id || 'local-user',
+          name: profileData.name ?? prev?.name ?? 'Alex 职场极客',
+          email: profileData.email ?? prev?.email ?? '',
+          avatar_url: profileData.avatar_url ?? prev?.avatar_url,
+          role_title: profileData.role_title ?? prev?.role_title ?? '高级产品专家 / 技术架构师',
+          plan: profileData.plan ?? prev?.plan ?? 'free',
+          sync_enabled: profileData.sync_enabled ?? prev?.sync_enabled ?? false,
+          last_synced_at: profileData.last_synced_at ?? prev?.last_synced_at,
+        }
+        try {
+          localStorage.setItem(WEB_PROFILE_STORAGE_KEY, JSON.stringify(merged))
+        } catch (err) {
+          console.error('Failed to save web profile:', err)
+        }
+        return merged
+      })
     }
   }
 
@@ -1734,7 +2644,7 @@ export const App: React.FC = () => {
     await handleBatchAddTasks(workouts)
   }
 
-  // 私有数据保险箱：导入全量 JSON 备份恢复
+  // 私有数据保险箱：导入全量 JSON 备份恢复（走 replaceTasks 避免重复写入）
   const handleImportBackup = async (backup: {
     tasks?: Task[]
     books?: Book[]
@@ -1748,22 +2658,214 @@ export const App: React.FC = () => {
     if (backup.runningPlans) setRunningPlans(backup.runningPlans)
     if (backup.tasks && backup.tasks.length > 0) {
       setTasks(backup.tasks)
-      if (window.electronAPI?.addTasks) {
+      if (window.electronAPI?.replaceTasks) {
+        await window.electronAPI.replaceTasks(backup.tasks)
+      } else if (window.electronAPI?.addTasks) {
         await window.electronAPI.addTasks(backup.tasks)
       }
     }
   }
 
-  const todayAllActiveTasks = tasks.filter((t) => t.is_today && t.status !== 'completed')
+  const todayAllActiveTasks = tasks.filter(
+    (t) => !t.is_deleted && t.status !== 'completed' && isTaskInToday(t)
+  )
+  const todayCompletedTasks = tasks.filter((t) => {
+    if (t.is_deleted || t.status !== 'completed') return false
+    const compDate = t.completed_at
+      ? t.completed_at.slice(0, 10)
+      : t.updated_at
+      ? t.updated_at.slice(0, 10)
+      : ''
+    return isTaskInToday(t) && compDate === todayDateStr
+  })
+  const todayEstimatedMinutes = todayAllActiveTasks.reduce(
+    (sum, t) => sum + (t.estimated_minutes || 30),
+    0
+  )
+  const overdueTasks = tasks.filter(
+    (t) =>
+      !t.is_deleted &&
+      t.status !== 'completed' &&
+      !isTaskInToday(t) &&
+      Boolean(t.due_date) &&
+      t.due_date < todayDateStr
+  )
   const todayCount = todayAllActiveTasks.length
   const todayNormalCount = todayAllActiveTasks.filter((t) => !t.task_type || t.task_type === 'normal').length
-  const todayReadingCount = todayAllActiveTasks.filter((t) => t.task_type === 'reading').length
-  const todayRunningCount = todayAllActiveTasks.filter((t) => t.task_type === 'running').length
 
   const inboxCount = tasks.filter(
-    (t) => !t.is_today && t.status !== 'completed' && t.task_type !== 'reading' && t.task_type !== 'running'
+    (t) =>
+      !t.is_deleted &&
+      !t.is_today &&
+      (!t.due_date || t.due_date === '') &&
+      t.status !== 'completed' &&
+      (!t.task_type || t.task_type === 'normal')
   ).length
-  const completedTasks = tasks.filter((t) => t.status === 'completed')
+  const completedTasks = tasks.filter((t) => !t.is_deleted && t.status === 'completed')
+
+  const handleSaveInvestRecord = (
+    recordData: Omit<InvestRecord, 'id' | 'created_at' | 'updated_at'>,
+    existingRecordId?: string,
+    linkedTaskId?: string
+  ) => {
+    const now = new Date().toISOString()
+    let savedId = existingRecordId || `inv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    if (existingRecordId) {
+      setInvestRecords((prev) =>
+        prev.map((r) =>
+          r.id === existingRecordId ? { ...r, ...recordData, updated_at: now } : r
+        )
+      )
+    } else {
+      const newRecord: InvestRecord = {
+        ...recordData,
+        id: savedId,
+        created_at: now,
+        updated_at: now,
+      }
+      setInvestRecords((prev) => [newRecord, ...prev])
+    }
+
+    if (linkedTaskId) {
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === linkedTaskId
+            ? {
+                ...t,
+                status: 'completed',
+                completed_at: now,
+                updated_at: now,
+                actual_minutes: Math.max(t.actual_minutes || 0, 10),
+                output_notes: recordData.notes || t.output_notes,
+                invest_meta: {
+                  ...t.invest_meta,
+                  record_id: savedId,
+                  market: recordData.market,
+                  custom_market: recordData.custom_market,
+                  pnl: recordData.pnl,
+                  currency: recordData.currency,
+                  followed_plan: recordData.followed_plan,
+                  emotion: recordData.emotion,
+                },
+              }
+            : t
+        )
+      )
+    }
+  }
+
+  const handleDeleteInvestRecord = (id: string) => {
+    const now = new Date().toISOString()
+    setInvestRecords((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, is_deleted: true, updated_at: now } : r))
+    )
+  }
+
+  const handleCreateTodayInvestReviewTask = async () => {
+    const existingToday = tasks.find(
+      (t) => !t.is_deleted && t.task_type === 'invest' && t.due_date === todayDateStr
+    )
+    if (existingToday) {
+      setCurrentView('today')
+      setTodayDomainFilter('invest')
+      return
+    }
+    const now = new Date().toISOString()
+    const newTask: Task = {
+      id: `task_inv_${Date.now()}`,
+      title: '收盘盈亏与交易纪律复盘',
+      notes: '10 秒记录今日盈亏与情绪归因，守住单日风控红线',
+      priority: 'p2',
+      project_id: 'inbox',
+      estimated_minutes: 10,
+      actual_minutes: 0,
+      due_date: todayDateStr,
+      is_today: true,
+      status: 'todo',
+      created_at: now,
+      updated_at: now,
+      task_type: 'invest',
+      invest_meta: {
+        currency: investRiskConfig.default_currency,
+      },
+    }
+    if (window.electronAPI?.addTask) {
+      try {
+        const created = await window.electronAPI.addTask(newTask)
+        setTasks((prev) => [created, ...prev])
+      } catch {
+        setTasks((prev) => [newTask, ...prev])
+      }
+    } else {
+      setTasks((prev) => [newTask, ...prev])
+    }
+    showUndoToast('已将「收盘盈亏复盘」加入今日待办')
+  }
+
+  // 标准可插拔模块上下文 (ModuleContext)
+  const moduleContext: ModuleContext = useMemo(
+    () => ({
+      tasks,
+      todayStr: todayDateStr,
+      projects,
+      books,
+      readingPlans,
+      runningPlans,
+      weeklyGoalKm,
+      investRecords,
+      investRiskConfig,
+      enabledModules,
+      navigate: (view, projId) => {
+        setCurrentView(view)
+        setSelectedProjectId(projId)
+        const targetAvailable = allowedLayoutsByView[view as keyof typeof allowedLayoutsByView] || []
+        if (view === 'upcoming' && targetAvailable.length > 0) {
+          setLayoutMode(targetAvailable[0])
+        } else if (targetAvailable.length > 0 && !targetAvailable.includes(layoutMode)) {
+          setLayoutMode(targetAvailable[0])
+        }
+      },
+      toggleTimer: handleToggleTimer,
+      activeTimerTaskId: activeTimerTask?.id,
+      openTaskModal: (task) => {
+        setEditingTask(task || null)
+        setTargetDateForNewTask(undefined)
+        setIsTaskModalOpen(true)
+      },
+      openReaderFromTask: handleOpenReaderFromTask,
+      openReadingProgress: (task) => setActiveProgressTask(task),
+      openRunningLog: (task) => {
+        setActiveRunningTask(task || null)
+        setIsRunningLogModalOpen(true)
+      },
+      openInvestLog: (task, dateStr) => {
+        setActiveInvestTask(task || null)
+        setEditingInvestRecord(
+          task?.invest_meta?.record_id
+            ? investRecords.find((r) => r.id === task.invest_meta?.record_id && !r.is_deleted) || null
+            : null
+        )
+        setInvestInitialDate(dateStr || task?.due_date || todayDateStr)
+        setIsInvestLogModalOpen(true)
+      },
+      openAIReport: () => setIsAIReportOpen(true),
+      openModuleStore: () => setIsModuleStoreOpen(true),
+    }),
+    [
+      tasks,
+      todayDateStr,
+      projects,
+      books,
+      readingPlans,
+      runningPlans,
+      weeklyGoalKm,
+      investRecords,
+      investRiskConfig,
+      enabledModules,
+      layoutMode,
+      activeTimerTask,
+    ]
+  )
 
   // 本周累计跑量 (显示在侧边栏跑步空间徽章)
   const runningWeeklyKm = useMemo(() => {
@@ -1786,8 +2888,30 @@ export const App: React.FC = () => {
     )
   }, [tasks])
 
+  const todayDomainTabs = useSlidingIndicator(todayDomainFilter, [
+    currentView,
+    todayCount,
+    todayNormalCount,
+    enabledModules.length,
+  ])
+
   return (
-    <div className="flex h-screen w-screen bg-[#EDEDED] dark:bg-[#111111] text-[#191919] dark:text-[#EDEDED] font-sans overflow-hidden transition-colors duration-200">
+    <div className="relative flex h-screen w-screen bg-[#F5F6F8] dark:bg-[#030303] text-[#191919] dark:text-white font-sans overflow-hidden transition-colors duration-200">
+      {/* Top Ambient Multi-Color Mood Mesh Glow (Spans seamlessly behind Sidebar + Main) */}
+      <div
+        className={`ytm-ambient-glow absolute inset-x-0 top-0 h-[75vh] pointer-events-none z-0 ${
+          currentView === 'running' || (currentView === 'today' && todayDomainFilter === 'running')
+            ? 'mood-running'
+            : currentView === 'invest' || (currentView === 'today' && todayDomainFilter === 'invest')
+            ? 'mood-invest'
+            : currentView === 'reading' || (currentView === 'today' && todayDomainFilter === 'reading')
+            ? 'mood-reading'
+            : currentView === 'today' && todayDomainFilter === 'normal'
+            ? 'mood-work'
+            : ''
+        }`}
+      />
+
       {/* Sidebar */}
       <Sidebar
         currentView={currentView}
@@ -1796,7 +2920,9 @@ export const App: React.FC = () => {
           setCurrentView(view)
           setSelectedProjectId(projId)
           const targetAvailable = allowedLayoutsByView[view] || []
-          if (targetAvailable.length > 0 && !targetAvailable.includes(layoutMode)) {
+          if (view === 'upcoming' && targetAvailable.length > 0) {
+            setLayoutMode(targetAvailable[0])
+          } else if (targetAvailable.length > 0 && !targetAvailable.includes(layoutMode)) {
             setLayoutMode(targetAvailable[0])
           }
         }}
@@ -1804,10 +2930,13 @@ export const App: React.FC = () => {
         onOpenAIReport={() => setIsAIReportOpen(true)}
         todayCount={todayCount}
         inboxCount={inboxCount}
+        completedCount={completedTasks.length}
         readingCount={readingPlans.filter((p) => p.status === 'active').length}
         runningWeeklyKm={runningWeeklyKm}
         enabledModules={enabledModules}
+        moduleContext={moduleContext}
         onOpenModuleStore={() => setIsModuleStoreOpen(true)}
+        onDropTaskToTarget={handleDropTaskToTarget}
         userProfile={userProfile}
         cloudUser={cloudUser}
         onOpenProfileModal={() => {
@@ -1818,81 +2947,59 @@ export const App: React.FC = () => {
         onToggleTheme={toggleTheme}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onManualSync={handleManualSync}
+        syncMode={syncConfig.mode}
+        localLastSyncedAt={syncConfig.lastSyncedAt}
         isSyncing={isSyncing}
         syncMessage={syncMessage}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebar}
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 h-full flex flex-col pt-9 min-w-0 min-h-0 overflow-hidden bg-[#F7F7F7] dark:bg-[#141414] transition-colors duration-200">
-        {/* Top Header Bar */}
-        <header className="px-6 py-3.5 flex items-center justify-between border-b border-black/[0.06] dark:border-white/[0.08] bg-white/70 dark:bg-[#141414]/75 backdrop-blur-xl select-none shrink-0 min-w-0 transition-colors shadow-[inset_0_-1px_0_0_rgba(0,0,0,0.03)] dark:shadow-[inset_0_-1px_0_0_rgba(255,255,255,0.02)]">
-          <div className="min-w-0 pr-4">
-            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center space-x-2 truncate">
-              {currentView === 'today' && (
-                <>
-                  <Sun className="w-5 h-5 text-amber-500 shrink-0" />
-                  <span className="truncate">Today 聚焦清单</span>
-                </>
-              )}
-              {currentView === 'inbox' && (
-                <>
-                  <Inbox className="w-5 h-5 text-[#07C160] shrink-0" />
-                  <span className="truncate">Inbox 收集箱</span>
-                </>
-              )}
-              {currentView === 'upcoming' && (
-                <>
-                  <CalendarIcon className="w-5 h-5 text-[#07C160] shrink-0" />
-                  <span className="truncate">Upcoming 计划日历</span>
-                </>
-              )}
-              {currentView === 'reading' && (
-                <>
-                  <BookOpen className="w-5 h-5 text-blue-500 shrink-0" />
-                  <span className="truncate">📖 阅读规划与私有书库</span>
-                </>
-              )}
-              {currentView === 'running' && (
-                <>
-                  <Activity className="w-5 h-5 text-orange-500 shrink-0" />
-                  <span className="truncate">🏃 跑步与体能训练空间</span>
-                </>
-              )}
-              {currentView === 'completed' && (
-                <>
-                  <Sparkles className="w-5 h-5 text-[#07C160] shrink-0" />
-                  <span className="truncate">已完成归档战报</span>
-                </>
-              )}
-              {currentView === 'analytics' && <span className="truncate">📊 全维生产力数据看板</span>}
-              {currentView === 'project' && (
-                <span className="truncate">
-                  项目: {projects.find((p) => p.id === selectedProjectId)?.name || '详细清单'}
-                </span>
-              )}
+      <main className="relative z-10 flex-1 h-full flex flex-col pt-9 min-w-0 min-h-0 overflow-hidden bg-transparent transition-colors duration-200">
+        {/* Top Header Bar (Single-Row, Responsive & Unclipped at any width) */}
+        <header className="px-5 py-2.5 flex items-center justify-between gap-3 select-none shrink-0 min-w-0">
+          <div className="flex items-baseline space-x-2.5 min-w-0 flex-1">
+            <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
+              {currentView === 'today' && '今天'}
+              {currentView === 'inbox' && '待整理'}
+              {currentView === 'upcoming' && '日程表'}
+              {currentView === 'reading' && '阅读规划与书库'}
+              {currentView === 'running' && '跑步与体能'}
+              {currentView === 'invest' && '投资盈亏与风控复盘'}
+              {currentView === 'completed' && '成果档案'}
+              {currentView === 'analytics' && '成果与洞察'}
+              {currentView === 'project' && (projects.find((p) => p.id === selectedProjectId)?.name || '项目清单')}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md">
-              {currentView === 'today' && '汇聚所有已装载功能区的今日优先行动，一处聚焦突破'}
-              {currentView === 'inbox' && '暂存的闪念与待整理工作，随时一键移入 Today 或归类'}
-              {currentView === 'upcoming' && '全月日期视角的任务、阅读与跑步课表看板'}
-              {currentView === 'reading' && 'AI 识页拆解目录，科学排期并自动投递至 Today 今日清单'}
-              {currentView === 'running' && '周跑量目标环、AI 科学训练课表生成与配速心率体感打卡'}
-              {currentView === 'analytics' && '聚合历史工作、阅读与体能投入用时及完成效率'}
-              {currentView === 'completed' && '您的历史工作与自律生活成果沉淀，随时生成 AI 战报'}
-            </p>
+
+            {currentView === 'today' && todayAllActiveTasks.length > 0 && (
+              <span
+                className={`hidden sm:inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 tabular-nums ${
+                  todayEstimatedMinutes > 360
+                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/20'
+                    : 'bg-black/[0.04] dark:bg-white/[0.06] text-slate-500 dark:text-zinc-400'
+                }`}
+                title="今日待办数与预计总投入时长"
+              >
+                <Clock className="w-3 h-3 shrink-0 opacity-80" />
+                <span>
+                  {todayCount} 项 · {todayEstimatedMinutes >= 60 ? `${(todayEstimatedMinutes / 60).toFixed(1)}h` : `${todayEstimatedMinutes}m`}
+                </span>
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
-            {/* View Layout Switcher (macOS Monterey/Sonoma Segmented Capsule) */}
+          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0 min-w-0">
+            {/* View Layout Switcher */}
             {availableLayouts.length > 1 && (
-              <div className="flex items-center p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.04] dark:border-white/[0.06] text-xs no-drag shadow-xs shrink-0 space-x-0.5">
+              <div className="flex items-center p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.04] dark:border-white/[0.08] text-xs no-drag shrink-0 space-x-0.5 backdrop-blur-md">
                 {availableLayouts.includes('list') && (
                   <button
                     onClick={() => setLayoutMode('list')}
-                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
+                    className={`p-1.5 rounded-full transition-all apple-press-subtle cursor-pointer ${
                       layoutMode === 'list'
-                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-white dark:bg-white text-slate-900 dark:text-[#030303] shadow-xs font-semibold'
+                        : 'text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white'
                     }`}
                     title="清单列表视图"
                   >
@@ -1902,10 +3009,10 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('kanban') && (
                   <button
                     onClick={() => setLayoutMode('kanban')}
-                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
+                    className={`p-1.5 rounded-full transition-all apple-press-subtle cursor-pointer ${
                       layoutMode === 'kanban'
-                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-white dark:bg-white text-slate-900 dark:text-[#030303] shadow-xs font-semibold'
+                        : 'text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white'
                     }`}
                     title="看板流转视图"
                   >
@@ -1915,10 +3022,10 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('matrix') && (
                   <button
                     onClick={() => setLayoutMode('matrix')}
-                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
+                    className={`p-1.5 rounded-full transition-all apple-press-subtle cursor-pointer ${
                       layoutMode === 'matrix'
-                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-white dark:bg-white text-slate-900 dark:text-[#030303] shadow-xs font-semibold'
+                        : 'text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white'
                     }`}
                     title="四象限矩阵视图"
                   >
@@ -1928,10 +3035,10 @@ export const App: React.FC = () => {
                 {availableLayouts.includes('calendar') && (
                   <button
                     onClick={() => setLayoutMode('calendar')}
-                    className={`p-1.5 rounded-lg transition-all apple-press-subtle ${
+                    className={`p-1.5 rounded-full transition-all apple-press-subtle cursor-pointer ${
                       layoutMode === 'calendar'
-                        ? 'bg-white dark:bg-white/[0.18] text-slate-900 dark:text-white shadow-xs font-semibold'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-white dark:bg-white text-slate-900 dark:text-[#030303] shadow-xs font-semibold'
+                        : 'text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white'
                     }`}
                     title="月历网格视图"
                   >
@@ -1941,16 +3048,36 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Search Input (Apple Native Searchfield Style) */}
-            <div className="relative no-drag shrink">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            {/* Search Input + Quick Palette Trigger (Fluid width so right CTAs never clip) */}
+            <div className="relative no-drag flex items-center">
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-white/50 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
-                placeholder="搜索任务... (⌘K)"
+                placeholder="筛选... (/)"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-28 pl-7 sm:w-36 md:w-44 focus:w-48 px-2.5 py-1.5 pl-7.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.06] dark:hover:bg-white/[0.09] focus:bg-white dark:focus:bg-[#1E1E1E] border border-black/[0.06] dark:border-white/[0.08] focus:border-[#07C160]/40 focus:ring-2 focus:ring-[#07C160]/20 text-xs text-slate-800 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none transition-all duration-150 shadow-xs apple-press-subtle"
+                className="w-28 sm:w-36 lg:w-44 focus:w-48 pl-7 pr-11 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.06] dark:hover:bg-white/[0.12] focus:bg-white dark:focus:bg-[#1A1A1E] border border-black/[0.06] dark:border-white/[0.10] focus:border-emerald-500/40 text-xs text-slate-800 dark:text-white placeholder-slate-500 dark:placeholder-white/45 focus:outline-none transition-all duration-150 backdrop-blur-md"
               />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:text-white/50 dark:hover:text-white cursor-pointer"
+                  title="清空筛选"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsCommandPaletteOpen(true)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.10] hover:bg-black/[0.10] dark:hover:bg-white/[0.20] text-[10px] font-mono font-semibold text-slate-500 dark:text-white/65 cursor-pointer transition-colors"
+                  title="全局指令 (⌘K)"
+                >
+                  ⌘K
+                </button>
+              )}
             </div>
 
             {/* Quick Add Button */}
@@ -1960,10 +3087,10 @@ export const App: React.FC = () => {
                   setEditingBookForPlan(null)
                   setIsReadingPlanModalOpen(true)
                 }}
-                className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-apple-card hover:shadow-apple-card-hover shadow-[#07C160]/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+                className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-[#030303] hover:opacity-90 text-xs font-bold shadow-md flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
               >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap">新建阅读规划</span>
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>新建规划</span>
               </button>
             ) : currentView === 'running' ? (
               <button
@@ -1971,20 +3098,33 @@ export const App: React.FC = () => {
                   setActiveRunningTask(null)
                   setIsRunningLogModalOpen(true)
                 }}
-                className="h-8 px-3.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs font-semibold shadow-apple-card shadow-orange-500/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+                className="h-8 px-3.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 text-white text-xs font-bold shadow-md shadow-orange-500/25 flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
               >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap">记录跑步 / 排课</span>
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>记录跑步</span>
+              </button>
+            ) : currentView === 'invest' ? (
+              <button
+                onClick={() => {
+                  setEditingInvestRecord(null)
+                  setActiveInvestTask(null)
+                  setInvestInitialDate(todayDateStr)
+                  setIsInvestLogModalOpen(true)
+                }}
+                className="h-8 px-3.5 rounded-full bg-gradient-to-r from-rose-500 to-pink-500 text-white text-xs font-bold shadow-md shadow-rose-500/25 flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>记录亏损/盈亏</span>
               </button>
             ) : (
-              <div className="flex items-center space-x-2 shrink-0">
+              <div className="flex items-center space-x-1.5 shrink-0">
                 <button
                   onClick={() => setIsSmartBreakdownOpen(true)}
-                  className="h-8 px-3 rounded-xl bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-[#07C160]/15 hover:from-emerald-500/20 hover:to-teal-500/20 text-[#07C160] dark:text-emerald-400 border border-[#07C160]/30 text-xs font-semibold shadow-xs flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
-                  title="粘贴整段长文排期、健身计划或周度任务，自动识别日期并智能拆解入表"
+                  className="h-8 px-2.5 sm:px-3 rounded-full ytm-pill-btn text-xs font-semibold flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer"
+                  title="粘贴整段长文排期或计划，智能拆解入表"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-[#07C160]" />
-                  <span>智能拆解</span>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">智能拆解</span>
                 </button>
                 <button
                   onClick={() => {
@@ -1992,42 +3132,187 @@ export const App: React.FC = () => {
                     setTargetDateForNewTask(undefined)
                     setIsTaskModalOpen(true)
                   }}
-                  className="h-8 px-3.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold shadow-apple-card hover:shadow-apple-card-hover shadow-[#07C160]/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex items-center space-x-1.5 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+                  className="h-8 px-3.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-[#030303] hover:opacity-90 text-xs font-bold shadow-md flex items-center space-x-1 apple-press no-drag shrink-0 whitespace-nowrap cursor-pointer transition-all"
+                  title="新建任务 (⌘N)"
                 >
-                  <Plus className="w-4 h-4 shrink-0" />
-                  <span className="whitespace-nowrap">新建任务</span>
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>新建</span>
                 </button>
               </div>
             )}
           </div>
         </header>
 
-        {/* Focus Timer Supervision Bar */}
+        {/* Fullscreen Immersive Focus Sanctuary Overlay */}
         <FocusTimerBar
           activeTask={activeTimerTask}
           onTaskCompleted={(task) => handleToggleComplete(task)}
           onCancel={() => {
             setActiveTimerTask(null)
             if (window.electronAPI?.updateTrayTitle) {
-              window.electronAPI.updateTrayTitle('TaskFlow')
+              window.electronAPI.updateTrayTitle('lifeFlow')
             }
           }}
         />
 
-        {/* 规划仪式感条：Today 任务较少时引导从 Inbox 一键纳入 */}
-        {currentView === 'today' && !isGreetingDismissed && todayCount < 3 && inboxCount > 0 && (
-          <div className="mx-6 mb-3 p-3 rounded-xl bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-emerald-500/10 border border-amber-500/20 flex items-center justify-between no-drag animate-in fade-in slide-in-from-top-1">
-            <div className="flex items-center space-x-2 text-xs text-amber-700 dark:text-amber-300 min-w-0 pr-2">
-              <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+        {/* Today 轻量单行控制条：领域筛选 + 列表密度切换 */}
+        {currentView === 'today' && (
+          <div className="px-5 pt-0.5 pb-2 flex items-center justify-between gap-2 no-drag select-none min-w-0">
+            <div
+              ref={todayDomainTabs.containerRef}
+              className="relative flex items-center space-x-1.5 overflow-x-auto no-scrollbar py-1 flex-1 min-w-0"
+            >
+              <span
+                aria-hidden="true"
+                style={todayDomainTabs.indicatorStyle}
+                className="pointer-events-none absolute top-0 left-0 rounded-full bg-slate-900 dark:bg-white shadow-xs z-0"
+              />
+              <button
+                ref={todayDomainTabs.registerItem('all')}
+                onClick={() => setTodayDomainFilter('all')}
+                className={`relative z-10 px-3 py-1 rounded-full text-xs shrink-0 cursor-pointer apple-press-subtle transition-colors duration-200 ${
+                  todayDomainFilter === 'all'
+                    ? 'text-white dark:text-zinc-950 font-bold'
+                    : 'ytm-chip font-medium'
+                }`}
+              >
+                全部 ({todayCount})
+              </button>
+              <button
+                ref={todayDomainTabs.registerItem('normal')}
+                onClick={() => setTodayDomainFilter('normal')}
+                className={`relative z-10 px-3 py-1 rounded-full text-xs shrink-0 cursor-pointer apple-press-subtle transition-colors duration-200 ${
+                  todayDomainFilter === 'normal'
+                    ? 'text-white dark:text-zinc-950 font-bold'
+                    : 'ytm-chip font-medium'
+                }`}
+              >
+                核心任务 ({todayNormalCount})
+              </button>
+              {getEnabledModuleDefs(enabledModules)
+                .filter((mod) => mod.navigation.todayFilterLabel)
+                .map((mod) => {
+                  const modTodayCount = todayAllActiveTasks.filter(
+                    (t) => t.task_type === (mod.taskIntegration?.matchTaskType || mod.id)
+                  ).length
+                  if (modTodayCount === 0 && todayDomainFilter !== mod.id) return null
+                  return (
+                    <button
+                      key={mod.id}
+                      ref={todayDomainTabs.registerItem(mod.id)}
+                      onClick={() => setTodayDomainFilter(mod.id as any)}
+                      className={`relative z-10 px-3 py-1 rounded-full text-xs shrink-0 cursor-pointer apple-press-subtle transition-colors duration-200 ${
+                        todayDomainFilter === mod.id
+                          ? 'text-white dark:text-zinc-950 font-bold'
+                          : 'ytm-chip font-medium'
+                      }`}
+                    >
+                      {mod.navigation.todayFilterLabel} ({modTodayCount})
+                    </button>
+                  )
+                })}
+            </div>
+
+            <div className="flex items-center space-x-1.5 shrink-0">
+              {(todayAllActiveTasks.length > 0 || todayCompletedTasks.length > 0) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTodayPlannerMode('planner')
+                      setIsTodayPlannerOpen(true)
+                    }}
+                    className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-all cursor-pointer text-[11px] shrink-0 ${
+                      todayEstimatedMinutes > 240
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-600 dark:text-amber-300 font-semibold'
+                        : 'ytm-pill-btn'
+                    }`}
+                    title="AI 晨间精力排期与削峰顺延"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>{todayEstimatedMinutes > 240 ? 'AI 削峰排期' : 'AI 排期'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTodayPlannerMode('shutdown')
+                      setIsTodayPlannerOpen(true)
+                    }}
+                    className="ytm-pill-btn flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] shrink-0 cursor-pointer"
+                    title="AI 晚间收工复盘仪式"
+                  >
+                    <Moon className="w-3 h-3" />
+                    <span className="hidden sm:inline">晚间复盘</span>
+                  </button>
+                </>
+              )}
+
+              {layoutMode === 'list' && (
+                <button
+                  type="button"
+                  onClick={handleToggleCompact}
+                  className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-all cursor-pointer text-[11px] shrink-0 ${
+                    isCompactView
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-[#030303] border-transparent font-semibold'
+                      : 'ytm-pill-btn'
+                  }`}
+                  title={isCompactView ? '切换为标准卡片视图' : '切换为紧凑单行视图'}
+                >
+                  {isCompactView ? <AlignJustify className="w-3 h-3" /> : <LayoutList className="w-3 h-3" />}
+                  <span>{isCompactView ? '紧凑' : '标准'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Inbox 轻量控制条：AI 一键分诊清理 */}
+        {currentView === 'inbox' && inboxCount > 0 && (
+          <div className="px-5 pt-0.5 pb-2 flex items-center justify-between gap-2 no-drag select-none">
+            <span className="text-xs text-slate-500 dark:text-zinc-400">
+              待整理共 <b className="font-mono text-slate-900 dark:text-white">{inboxCount}</b> 项未排期事项
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsInboxTriageOpen(true)}
+              className="ytm-pill-btn px-3 py-1 rounded-full text-xs font-semibold flex items-center space-x-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+              <span>AI 智能分诊</span>
+            </button>
+          </div>
+        )}
+
+        {/* 单一通知槽（互斥显示：逾期提醒优先于待整理引导，避免多层横幅挤压首屏任务） */}
+        {currentView === 'today' && overdueTasks.length > 0 ? (
+          <div className="mx-6 mb-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2 no-drag">
+            <div className="flex items-center space-x-2 text-xs text-amber-700 dark:text-amber-300 min-w-0">
+              <Sun className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                有 <strong>{overdueTasks.length}</strong> 项过往排期仍未完成，是否顺延到今天处理？
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleDeferOverdueToToday(overdueTasks)}
+              className="ytm-pill-btn px-3 py-1 text-xs font-semibold rounded-full shrink-0 cursor-pointer"
+            >
+              一键顺延到今天
+            </button>
+          </div>
+        ) : currentView === 'today' && !isGreetingDismissed && todayCount < 3 && inboxCount > 0 ? (
+          <div className="mx-6 mb-2 p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] backdrop-blur-md flex items-center justify-between no-drag">
+            <div className="flex items-center space-x-2 text-xs text-slate-700 dark:text-white/80 min-w-0 pr-2">
+              <Sun className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="truncate">
                 {new Date().getHours() < 12 ? '早晨好！' : new Date().getHours() < 18 ? '下午好！' : '晚上好！'}
-                Inbox 还有 <b>{inboxCount}</b> 项待整理任务，挑选 1~2 项纳入今日执行？
+                「待整理」中还有 <b>{inboxCount}</b> 项未定日期事项，挑选几项安排到今天？
               </span>
             </div>
             <div className="flex items-center space-x-2 shrink-0">
               <button
                 onClick={() => setCurrentView('inbox')}
-                className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 active:bg-amber-500/40 text-amber-800 dark:text-amber-200 text-xs font-semibold rounded-lg flex items-center space-x-1 transition-colors cursor-pointer"
+                className="ytm-pill-btn px-3 py-1 text-xs font-semibold rounded-full flex items-center space-x-1 cursor-pointer"
               >
                 <span>前往挑选</span>
                 <ArrowRight className="w-3 h-3" />
@@ -2037,91 +3322,38 @@ export const App: React.FC = () => {
                   setIsGreetingDismissed(true)
                   sessionStorage.setItem('taskflow_greeting_dismissed', 'true')
                 }}
-                className="p-1 rounded-md text-amber-600/70 hover:text-amber-800 dark:text-amber-300/70 dark:hover:text-amber-100 hover:bg-amber-500/15 transition-colors cursor-pointer"
+                className="p-1 rounded-full text-slate-400 dark:text-white/50 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 title="关闭提示"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-        )}
-
-        {/* Today 跨模块领域过滤胶囊栏 (Centralized Today, Modular Domains) */}
-        {currentView === 'today' && (
-          <div className="mx-6 mt-3 mb-1 flex items-center justify-between flex-wrap gap-2 no-drag select-none">
-            <div className="flex items-center p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.04] dark:border-white/[0.06] space-x-1">
-              <button
-                onClick={() => setTodayDomainFilter('all')}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold apple-press-subtle transition-all ${
-                  todayDomainFilter === 'all'
-                    ? 'bg-white dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                全部今日事项 ({todayCount})
-              </button>
-              <button
-                onClick={() => setTodayDomainFilter('normal')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
-                  todayDomainFilter === 'normal'
-                    ? 'bg-white dark:bg-white/[0.16] text-[#07C160] font-semibold shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                📋 核心任务 ({todayNormalCount})
-              </button>
-              {enabledModules.includes('reading') && (
-                <button
-                  onClick={() => setTodayDomainFilter('reading')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
-                    todayDomainFilter === 'reading'
-                      ? 'bg-white dark:bg-white/[0.16] text-blue-600 dark:text-blue-400 font-semibold shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  📖 阅读 ({todayReadingCount})
-                </button>
-              )}
-              {enabledModules.includes('running') && (
-                <button
-                  onClick={() => setTodayDomainFilter('running')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium apple-press-subtle transition-all ${
-                    todayDomainFilter === 'running'
-                      ? 'bg-white dark:bg-white/[0.16] text-orange-600 dark:text-orange-400 font-semibold shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  🏃 跑步 ({todayRunningCount})
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center space-x-2">
-              {enabledModules.includes('running') && (
-                <button
-                  onClick={() => {
-                    setActiveRunningTask(null)
-                    setIsRunningLogModalOpen(true)
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 text-[11px] font-semibold flex items-center space-x-1 apple-press cursor-pointer"
-                >
-                  <Activity className="w-3 h-3" />
-                  <span>+ 跑步打卡</span>
-                </button>
-              )}
-              <button
-                onClick={() => setIsModuleStoreOpen(true)}
-                className="px-2.5 py-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-slate-600 dark:text-slate-300 text-[11px] font-medium flex items-center space-x-1 apple-press-subtle cursor-pointer"
-              >
-                <Blocks className="w-3 h-3 text-[#07C160]" />
-                <span>配置功能模块</span>
-              </button>
-            </div>
-          </div>
-        )}
+        ) : null}
 
         {/* Dynamic Views Rendering */}
-        {currentView === 'running' ? (
+        {currentView === 'invest' ? (
+          <div className="flex-1 overflow-y-auto px-5 pt-2">
+            <InvestView
+              records={investRecords}
+              riskConfig={investRiskConfig}
+              todayStr={todayDateStr}
+              cryptoAccounts={cryptoAccounts}
+              isSyncingCrypto={isSyncingAllCrypto}
+              onUpdateRiskConfig={setInvestRiskConfig}
+              onOpenLogModal={(record, dateStr) => {
+                setEditingInvestRecord(record || null)
+                setActiveInvestTask(null)
+                setInvestInitialDate(dateStr || todayDateStr)
+                setIsInvestLogModalOpen(true)
+              }}
+              onDeleteRecord={handleDeleteInvestRecord}
+              onCreateTodayReviewTask={handleCreateTodayInvestReviewTask}
+              onOpenCryptoModal={() => setIsCryptoModalOpen(true)}
+              onSyncAllCrypto={() => handleSyncAllCrypto(false)}
+            />
+          </div>
+        ) : currentView === 'running' ? (
           <RunningView
             tasks={tasks}
             runningPlans={runningPlans}
@@ -2141,6 +3373,8 @@ export const App: React.FC = () => {
             books={books}
             plans={readingPlans}
             tasks={tasks}
+            searchQuery={searchQuery}
+            onClearSearchQuery={() => setSearchQuery('')}
             onOpenCreatePlan={(initialBook) => {
               setEditingBookForPlan(initialBook || null)
               setIsReadingPlanModalOpen(true)
@@ -2164,12 +3398,16 @@ export const App: React.FC = () => {
             books={books}
             readingPlans={readingPlans}
             enabledModules={enabledModules}
+            moduleContext={moduleContext}
             onOpenAIReport={() => setIsAIReportOpen(true)}
+            onDeleteTask={handleDeleteTask}
+            onRestoreTask={handleRestoreTask}
           />
         ) : currentView === 'completed' ? (
           <CompletedArchiveView
             completedTasks={completedTasks}
             onDeleteTask={handleDeleteTask}
+            onRestoreTask={handleRestoreTask}
             onOpenAIReport={() => setIsAIReportOpen(true)}
           />
         ) : layoutMode === 'calendar' ? (
@@ -2192,6 +3430,7 @@ export const App: React.FC = () => {
               setIsRunningLogModalOpen(true)
             }}
             onOpenReadingProgress={(task) => setActiveProgressTask(task)}
+            onRescheduleTask={(task, newDate) => handleScheduleTaskDate(task, newDate)}
             onMonthChange={(year, month) => loadCalendarMonthTasksScoped(year, month)}
           />
         ) : layoutMode === 'kanban' ? (
@@ -2237,41 +3476,319 @@ export const App: React.FC = () => {
           />
         ) : (
           /* Default List Layout */
-          <div className="flex-1 p-6 overflow-y-auto space-y-2.5">
+          <div
+            key={`${currentView}-${selectedProjectId || ''}-${todayDomainFilter}`}
+            className="flex-1 px-5 py-2.5 overflow-y-auto overflow-x-hidden space-y-3 min-w-0 animate-apple-content-in"
+          >
+            {/* Inline Zero-Friction Quick Capture Bar */}
+            {(currentView === 'today' || currentView === 'inbox' || currentView === 'project') && (
+              <form
+                onSubmit={handleQuickAddTask}
+                className="flex items-center space-x-2.5 px-4 py-2 rounded-full ytm-surface focus-within:border-black/20 dark:focus-within:border-white/25 transition-all no-drag flex-wrap gap-y-1.5"
+              >
+                <Plus className="w-4 h-4 text-emerald-500 shrink-0" />
+                <input
+                  type="text"
+                  value={quickAddTitle}
+                  onChange={(e) => setQuickAddTitle(e.target.value)}
+                  placeholder={
+                    currentView === 'inbox'
+                      ? '随手记入待整理（支持 30m · 明天 · !1），Enter 保存'
+                      : currentView === 'today'
+                      ? '快速添加今日任务（支持 45m · !1 · 明天），Enter 入列'
+                      : '快速新增任务，Enter 立即保存'
+                  }
+                  className="flex-1 min-w-[160px] bg-transparent border-none text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-white/40 focus:outline-none"
+                />
+                {parsedQuickPreview && parsedQuickPreview.chips.length > 0 && (
+                  <div className="flex items-center space-x-1.5 shrink-0">
+                    {parsedQuickPreview.chips.map((c) => (
+                      <span
+                        key={c.key}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          c.tone === 'rose'
+                            ? 'bg-rose-500/15 text-rose-500 dark:text-rose-300'
+                            : c.tone === 'amber'
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                            : c.tone === 'sky'
+                            ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                            : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                        }`}
+                      >
+                        {c.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {quickAddTitle.trim() && (
+                  <button
+                    type="submit"
+                    className="ytm-cta-primary px-3 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer"
+                  >
+                    回车添加
+                  </button>
+                )}
+              </form>
+            )}
+
             {filteredTasks.length === 0 ? (
-              <div className="py-20 text-center space-y-3">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500 shadow-sm">
-                  {currentView === 'inbox' ? (
-                    <Inbox className="w-6 h-6 text-[#07C160]" />
+              !searchQuery.trim() &&
+              (currentView === 'today' || currentView === 'inbox') &&
+              tasks.filter((t) => !t.is_deleted).length === 0 &&
+              !isOnboardingDismissed ? (
+                /* 首次无数据流程教育引导卡（零弹窗轰炸、一键体验闭环） */
+                <div className="my-4 p-6 rounded-3xl ytm-surface space-y-5 max-w-2xl mx-auto">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 dark:text-emerald-300 text-[11px] font-semibold">
+                        轻盈心流上手引导
+                      </span>
+                      <h3 className="text-base font-extrabold text-slate-900 dark:text-white mt-2">
+                        3 步把灵感变成今天完成的事
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOnboardingDismissed(true)
+                        localStorage.setItem('taskflow_onboarding_dismissed', 'true')
+                      }}
+                      className="text-xs text-slate-400 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                    >
+                      收起 ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+                    <div className="p-3.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.08] space-y-1.5">
+                      <span className="inline-flex w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-500 dark:text-emerald-300 items-center justify-center text-xs font-bold">
+                        1
+                      </span>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">先记入「待整理」</div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                        随时按回车记下想法，不必急着想好哪天做。
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.08] space-y-1.5">
+                      <span className="inline-flex w-6 h-6 rounded-lg bg-amber-500/20 text-amber-500 dark:text-amber-300 items-center justify-center text-xs font-bold">
+                        2
+                      </span>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">挑选进「今天」</div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                        点击「今天」或直接拖到左侧今天图标，看清今日总负荷。
+                      </p>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.08] space-y-1.5">
+                      <span className="inline-flex w-6 h-6 rounded-lg bg-sky-500/20 text-sky-500 dark:text-sky-300 items-center justify-center text-xs font-bold">
+                        3
+                      </span>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">圆圈打勾或专注</div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 leading-relaxed">
+                        点击任务最左侧圆圈直接完成，或点「专注」进入全屏计时。
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.08]">
+                    <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                      小提示：在输入框末尾加 “30m” “明天” “!1” 可自动识别参数
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleSeedSampleTasks}
+                      className="ytm-cta-primary px-4 py-2 rounded-full text-xs font-semibold flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>导入 3 条示例任务体验</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-14 text-center space-y-3">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.10] flex items-center justify-center text-slate-600 dark:text-white/75">
+                    {searchQuery.trim() ? (
+                      <Search className="w-5 h-5 text-emerald-500" />
+                    ) : currentView === 'inbox' ? (
+                      <Inbox className="w-6 h-6 text-emerald-500" />
+                    ) : (
+                      <Sun className="w-6 h-6 text-amber-400" />
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-white/60 font-medium">
+                    {searchQuery.trim()
+                      ? `在当前视图未找到包含「${searchQuery.trim()}」的待办任务`
+                      : currentView === 'today'
+                      ? '今日待办已清空，可通过上方极速输入框添加或从「待整理」挑入'
+                      : currentView === 'inbox'
+                      ? '「待整理」已清空（Inbox Zero），未设日期的灵感随时记在这里'
+                      : currentView === 'upcoming'
+                      ? '未来暂无已设定日期的排期任务，点击日历网格即可安排'
+                      : '当前视图暂无相关任务'}
+                  </p>
+                  {searchQuery.trim() ? (
+                    <button
+                      onClick={() => setSearchQuery('')}
+                      className="ytm-pill-btn px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center space-x-1 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>清除搜索关键词</span>
+                    </button>
                   ) : (
-                    <Sun className="w-6 h-6 text-amber-500" />
+                    <button
+                      onClick={() => {
+                        setEditingTask(null)
+                        setTargetDateForNewTask(undefined)
+                        setIsTaskModalOpen(true)
+                      }}
+                      className="ytm-pill-btn px-4 py-1.5 rounded-full text-xs font-semibold inline-flex items-center space-x-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>新建完整详情任务</span>
+                    </button>
                   )}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                  {currentView === 'today'
-                    ? '太棒了！今天聚焦清单已清空或暂无排期'
-                    : currentView === 'inbox'
-                    ? 'Inbox 收集箱空空如也，有新想法随时记录下来'
-                    : '当前视图暂无相关任务'}
-                </p>
-                <button
-                  onClick={() => {
-                    setEditingTask(null)
-                    setTargetDateForNewTask(undefined)
-                    setIsTaskModalOpen(true)
-                  }}
-                  className="text-xs text-[#07C160] hover:text-[#06AD56] hover:underline font-semibold"
-                >
-                  + 点击新建一项任务
-                </button>
-              </div>
+              )
+            ) : currentView === 'today' && todayDomainFilter === 'all' && !hasMultiWeekStructure ? (
+              (() => {
+                const daytimeTasks = displayedTasks.filter(
+                  (t) => !t.task_type || t.task_type === 'normal'
+                )
+                const eveningTasks = displayedTasks.filter(
+                  (t) => t.task_type === 'reading' || t.task_type === 'running'
+                )
+                if (eveningTasks.length === 0) {
+                  return (
+                    <WeekGroupedList
+                      tasks={displayedTasks}
+                      searchQuery={searchQuery}
+                      viewContext={currentView}
+                      enabledModules={enabledModules}
+                      moduleContext={moduleContext}
+                      onToggleComplete={handleToggleComplete}
+                      onToggleToday={handleToggleToday}
+                      onDeferToTomorrow={handleDeferToTomorrow}
+                      onScheduleDate={handleScheduleTaskDate}
+                      onDelete={handleDeleteTask}
+                      onEdit={(task) => {
+                        setEditingTask(task)
+                        setIsTaskModalOpen(true)
+                      }}
+                      onToggleTimer={handleToggleTimer}
+                      activeTimerTaskId={activeTimerTask?.id}
+                      onOpenReadingProgress={(task) => setActiveProgressTask(task)}
+                      onOpenReader={handleOpenReaderFromTask}
+                      onOpenRunningLog={(task) => {
+                        setActiveRunningTask(task)
+                        setIsRunningLogModalOpen(true)
+                      }}
+                      onToggleSubTask={handleToggleSubTask}
+                      onUpdateSubTask={handleUpdateSubTask}
+                      onDeleteSubTask={handleDeleteSubTask}
+                      onAddSubTask={handleAddSubTask}
+                      isCompact={isCompactView}
+                      onToggleCompact={handleToggleCompact}
+                      hideToolbarDensity={currentView === 'today'}
+                    />
+                  )
+                }
+                return (
+                  <div className="space-y-5">
+                    {daytimeTasks.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-xs font-bold text-slate-700 dark:text-zinc-200 flex items-center space-x-1.5">
+                            <span>⚡ 日间推进 · 核心工作</span>
+                            <span className="font-mono text-[11px] opacity-60">({daytimeTasks.length})</span>
+                          </span>
+                        </div>
+                        <WeekGroupedList
+                          tasks={daytimeTasks}
+                          searchQuery={searchQuery}
+                          viewContext={currentView}
+                          enabledModules={enabledModules}
+                          moduleContext={moduleContext}
+                          onToggleComplete={handleToggleComplete}
+                          onToggleToday={handleToggleToday}
+                          onDeferToTomorrow={handleDeferToTomorrow}
+                          onScheduleDate={handleScheduleTaskDate}
+                          onDelete={handleDeleteTask}
+                          onEdit={(task) => {
+                            setEditingTask(task)
+                            setIsTaskModalOpen(true)
+                          }}
+                          onToggleTimer={handleToggleTimer}
+                          activeTimerTaskId={activeTimerTask?.id}
+                          onOpenReadingProgress={(task) => setActiveProgressTask(task)}
+                          onOpenReader={handleOpenReaderFromTask}
+                          onOpenRunningLog={(task) => {
+                            setActiveRunningTask(task)
+                            setIsRunningLogModalOpen(true)
+                          }}
+                          onToggleSubTask={handleToggleSubTask}
+                          onUpdateSubTask={handleUpdateSubTask}
+                          onDeleteSubTask={handleDeleteSubTask}
+                          onAddSubTask={handleAddSubTask}
+                          isCompact={isCompactView}
+                          onToggleCompact={handleToggleCompact}
+                          hideToolbarDensity
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-xs font-bold text-indigo-500 dark:text-indigo-300 flex items-center space-x-1.5">
+                          <span>🌙 今晚节律 · 阅读与体能</span>
+                          <span className="font-mono text-[11px] opacity-70">({eveningTasks.length})</span>
+                        </span>
+                      </div>
+                      <WeekGroupedList
+                        tasks={eveningTasks}
+                        searchQuery={searchQuery}
+                        viewContext={currentView}
+                        enabledModules={enabledModules}
+                        moduleContext={moduleContext}
+                        onToggleComplete={handleToggleComplete}
+                        onToggleToday={handleToggleToday}
+                        onDeferToTomorrow={handleDeferToTomorrow}
+                        onScheduleDate={handleScheduleTaskDate}
+                        onDelete={handleDeleteTask}
+                        onEdit={(task) => {
+                          setEditingTask(task)
+                          setIsTaskModalOpen(true)
+                        }}
+                        onToggleTimer={handleToggleTimer}
+                        activeTimerTaskId={activeTimerTask?.id}
+                        onOpenReadingProgress={(task) => setActiveProgressTask(task)}
+                        onOpenReader={handleOpenReaderFromTask}
+                        onOpenRunningLog={(task) => {
+                          setActiveRunningTask(task)
+                          setIsRunningLogModalOpen(true)
+                        }}
+                        onToggleSubTask={handleToggleSubTask}
+                        onUpdateSubTask={handleUpdateSubTask}
+                        onDeleteSubTask={handleDeleteSubTask}
+                        onAddSubTask={handleAddSubTask}
+                        isCompact={isCompactView}
+                        onToggleCompact={handleToggleCompact}
+                        hideToolbarDensity
+                      />
+                    </div>
+                  </div>
+                )
+              })()
             ) : (
               <>
                 <WeekGroupedList
                   tasks={hasMultiWeekStructure ? filteredTasks : displayedTasks}
                   searchQuery={searchQuery}
+                  viewContext={currentView}
+                  enabledModules={enabledModules}
+                  moduleContext={moduleContext}
                   onToggleComplete={handleToggleComplete}
                   onToggleToday={handleToggleToday}
+                  onDeferToTomorrow={handleDeferToTomorrow}
+                  onScheduleDate={handleScheduleTaskDate}
                   onDelete={handleDeleteTask}
                   onEdit={(task) => {
                     setEditingTask(task)
@@ -2291,21 +3808,22 @@ export const App: React.FC = () => {
                   onAddSubTask={handleAddSubTask}
                   isCompact={isCompactView}
                   onToggleCompact={handleToggleCompact}
+                  hideToolbarDensity={currentView === 'today'}
                 />
 
-                {/* Inbox 收集箱分页控制栏 (仅在非多周分组且超出单页时显示) */}
+                {/* Inbox 收集箱分页控制栏 */}
                 {currentView === 'inbox' && !hasMultiWeekStructure && effectiveInboxTotal > inboxPageSize && (
-                  <div className="flex items-center justify-between px-3 py-3 mt-4 border-t border-slate-100 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between px-3 py-3 mt-4 border-t border-black/5 dark:border-white/10 text-xs text-slate-500 dark:text-white/55">
                     <div className="flex items-center space-x-1.5">
-                      <span>共 <strong className="text-slate-700 dark:text-slate-300 font-semibold">{effectiveInboxTotal}</strong> 项收集箱待办</span>
+                      <span>共 <strong className="text-slate-700 dark:text-white font-semibold">{effectiveInboxTotal}</strong> 项收集箱待办</span>
                       <span>•</span>
-                      <span>第 <strong className="text-[#07C160] font-semibold">{inboxPage}</strong> / {totalInboxPages} 页</span>
+                      <span>第 <strong className="text-emerald-500 font-semibold">{inboxPage}</strong> / {totalInboxPages} 页</span>
                     </div>
                     <div className="flex items-center space-x-2">
                       <button
                         onClick={() => setInboxPage((p) => Math.max(1, p - 1))}
                         disabled={inboxPage <= 1}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all font-medium flex items-center space-x-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-full ytm-pill-btn disabled:opacity-40 disabled:cursor-not-allowed font-medium flex items-center space-x-1 cursor-pointer"
                       >
                         <ChevronLeft className="w-3.5 h-3.5" />
                         <span>上一页</span>
@@ -2313,7 +3831,7 @@ export const App: React.FC = () => {
                       <button
                         onClick={() => setInboxPage((p) => Math.min(totalInboxPages, p + 1))}
                         disabled={inboxPage >= totalInboxPages}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all font-medium flex items-center space-x-1 cursor-pointer"
+                        className="px-2.5 py-1 rounded-full ytm-pill-btn disabled:opacity-40 disabled:cursor-not-allowed font-medium flex items-center space-x-1 cursor-pointer"
                       >
                         <span>下一页</span>
                         <ChevronRight className="w-3.5 h-3.5" />
@@ -2322,6 +3840,54 @@ export const App: React.FC = () => {
                   </div>
                 )}
               </>
+            )}
+
+            {/* 今日已完成折叠复盘条（保持「今天」纯净聚焦，提供完成正反馈与误勾撤销） */}
+            {currentView === 'today' && todayCompletedTasks.length > 0 && (
+              <div className="pt-3 border-t border-black/[0.05] dark:border-white/[0.07] space-y-2.5 select-none">
+                <button
+                  type="button"
+                  onClick={() => setIsTodayDoneExpanded((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] text-xs font-semibold text-slate-600 dark:text-white/70 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center space-x-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                    <span>今日已完成 ({todayCompletedTasks.length})</span>
+                  </div>
+                  {isTodayDoneExpanded ? (
+                    <ChevronDown className="w-4 h-4 opacity-70" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 opacity-70" />
+                  )}
+                </button>
+
+                {isTodayDoneExpanded && (
+                  <div className="space-y-1.5 pl-1">
+                    {todayCompletedTasks.map((ct) => (
+                      <div
+                        key={ct.id}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl ytm-surface text-xs"
+                      >
+                        <div className="flex items-center space-x-2.5 min-w-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span className="truncate line-through text-slate-500 dark:text-white/50">
+                            {ct.title}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleComplete(ct)}
+                          className="ytm-pill-btn px-2.5 py-0.5 rounded-full text-[11px] font-medium flex items-center space-x-1 shrink-0 cursor-pointer"
+                          title="取消完成，退回今天待办"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>撤销</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -2355,6 +3921,11 @@ export const App: React.FC = () => {
         isOpen={isAIReportOpen}
         onClose={() => setIsAIReportOpen(false)}
         completedTasks={completedTasks}
+        onOpenAISettings={() => {
+          setIsAIReportOpen(false)
+          setUserProfileTab('ai')
+          setIsUserProfileModalOpen(true)
+        }}
       />
 
       {isReadingPlanModalOpen && (
@@ -2402,11 +3973,34 @@ export const App: React.FC = () => {
         />
       )}
 
+      {activeNotesBook && (
+        <BookNotesModal
+          isOpen={!!activeNotesBook}
+          onClose={() => setActiveNotesBook(null)}
+          book={activeNotesBook.book}
+          plan={activeNotesBook.plan}
+          tasks={tasks}
+          onSaveNotes={handleSaveBookNotes}
+        />
+      )}
+
+      {activeReadingSession && (
+        <BookReaderModal
+          isOpen={!!activeReadingSession}
+          onClose={() => setActiveReadingSession(null)}
+          book={activeReadingSession.book}
+          associatedPlan={activeReadingSession.plan}
+          onUpdateProgress={handleReaderProgressUpdate}
+          onUpdateBook={handleSaveBookOnly}
+        />
+      )}
+
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         tasks={tasks}
         enabledModules={enabledModules}
+        moduleContext={moduleContext}
         onSelectTask={(task) => {
           if (task.task_type === 'running') {
             setActiveRunningTask(task)
@@ -2416,11 +4010,69 @@ export const App: React.FC = () => {
             setIsTaskModalOpen(true)
           }
         }}
-        onSelectView={(view) => setCurrentView(view)}
+        onSelectView={(view) => {
+          setCurrentView(view)
+          const targetAvailable = allowedLayoutsByView[view] || []
+          if (view === 'upcoming' && targetAvailable.length > 0) {
+            setLayoutMode(targetAvailable[0])
+          } else if (targetAvailable.length > 0 && !targetAvailable.includes(layoutMode)) {
+            setLayoutMode(targetAvailable[0])
+          }
+        }}
         onNewTask={() => {
           setEditingTask(null)
           setTargetDateForNewTask(undefined)
           setIsTaskModalOpen(true)
+        }}
+        onQuickCreateTask={async (rawInput) => {
+          const parsed = parseQuickTaskInput(rawInput)
+          const now = new Date().toISOString()
+          const todayStr = getTodayDateStr()
+          const defaultIsToday = currentView === 'today'
+          const finalIsToday = parsed.isToday !== undefined ? parsed.isToday : defaultIsToday
+          const finalDueDate =
+            parsed.dueDate !== undefined ? parsed.dueDate : finalIsToday ? todayStr : ''
+          const payload: Partial<Task> = {
+            title: parsed.cleanTitle,
+            priority: parsed.priority,
+            project_id: selectedProjectId || projects[0]?.id || 'work',
+            estimated_minutes: parsed.estimatedMinutes,
+            actual_minutes: 0,
+            due_date: finalDueDate,
+            is_today: finalIsToday,
+            status: 'todo',
+            task_type: 'normal',
+            updated_at: now,
+          }
+          if (window.electronAPI) {
+            const created = await window.electronAPI.addTask(payload)
+            if (created) {
+              setTasks((prev) => [created, ...prev])
+              cloudAddTask(created)
+            }
+          } else {
+            const id =
+              typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+            const newTask: Task = {
+              id,
+              title: parsed.cleanTitle,
+              priority: parsed.priority,
+              project_id: payload.project_id || 'work',
+              estimated_minutes: parsed.estimatedMinutes,
+              actual_minutes: 0,
+              due_date: finalDueDate,
+              is_today: finalIsToday,
+              status: 'todo',
+              created_at: now,
+              updated_at: now,
+              task_type: 'normal',
+            }
+            setTasks((prev) => [newTask, ...prev])
+            cloudAddTask(newTask)
+          }
+          showUndoToast(`已创建任务「${parsed.cleanTitle}」`)
         }}
         onOpenAIReport={() => setIsAIReportOpen(true)}
         onOpenSmartBreakdown={() => setIsSmartBreakdownOpen(true)}
@@ -2436,18 +4088,26 @@ export const App: React.FC = () => {
         onClose={() => setIsUserProfileModalOpen(false)}
         initialTab={userProfileTab}
         userProfile={userProfile}
-        userStats={userStats}
         tasks={tasks}
         theme={theme}
         onThemeChange={(newTheme) => setTheme(newTheme)}
         onSaveProfile={handleSaveProfile}
         onAuthStateChange={(u) => setCloudUser(u)}
         onTriggerSync={handleManualSync}
+        syncConfig={syncConfig}
+        onUpdateSyncConfig={handleUpdateSyncConfig}
+        onTriggerLocalFolderSync={handleTriggerLocalFolderSync}
+        onMergeSnapshot={handleMergeSnapshot}
+        buildCurrentSnapshotData={buildCurrentSnapshotData}
         onTasksSynced={(mergedTasks) => {
           setTasks(mergedTasks)
-          mergedTasks.forEach((t) => {
-            window.electronAPI?.updateTask(t.id, t)
-          })
+          if (window.electronAPI?.replaceTasks) {
+            window.electronAPI.replaceTasks(mergedTasks)
+          } else {
+            mergedTasks.forEach((t) => {
+              window.electronAPI?.updateTask(t.id, t)
+            })
+          }
         }}
       />
 
@@ -2455,6 +4115,7 @@ export const App: React.FC = () => {
         isOpen={isModuleStoreOpen}
         onClose={() => setIsModuleStoreOpen(false)}
         enabledModules={enabledModules}
+        moduleContext={moduleContext}
         onToggleModule={handleToggleModule}
         onApplyPreset={(modules) => setEnabledModules(modules)}
         onNavigateToView={(view) => setCurrentView(view)}
@@ -2478,6 +4139,190 @@ export const App: React.FC = () => {
         task={activeRunningTask}
         onSaveRunningTask={handleSaveRunningTask}
       />
+
+      <InvestLogModal
+        isOpen={isInvestLogModalOpen}
+        onClose={() => {
+          setIsInvestLogModalOpen(false)
+          setEditingInvestRecord(null)
+          setActiveInvestTask(null)
+        }}
+        editingRecord={editingInvestRecord}
+        linkedTask={activeInvestTask}
+        initialDate={investInitialDate}
+        defaultCurrency={investRiskConfig.default_currency}
+        dailyLossLimit={investRiskConfig.daily_loss_limit}
+        onSaveRecord={handleSaveInvestRecord}
+      />
+
+      <CryptoApiModal
+        isOpen={isCryptoModalOpen}
+        onClose={() => setIsCryptoModalOpen(false)}
+        accounts={cryptoAccounts}
+        isSyncingId={syncingCryptoId}
+        onSaveAccount={async (params: {
+          exchange: CryptoExchangeId
+          label: string
+          apiKey: string
+          apiSecret: string
+          passphrase?: string
+        }) => {
+          if (!window.electronAPI?.saveCryptoAccount) {
+            return { success: false, error: '需在桌面端运行以保存并直连交易所 API' }
+          }
+          const res = await window.electronAPI.saveCryptoAccount(params)
+          if (res.success && res.account) {
+            setCryptoAccounts((prev) => [...prev.filter((a) => a.id !== res.account!.id), res.account!])
+            if (typeof res.account.lastEquityUsd === 'number') {
+              applyCryptoEquitySnapshot(res.account, res.account.lastEquityUsd)
+            }
+          }
+          return res
+        }}
+        onDeleteAccount={async (id) => {
+          await window.electronAPI?.deleteCryptoAccount?.(id)
+          setCryptoAccounts((prev) => prev.filter((a) => a.id !== id))
+        }}
+        onSyncAccount={handleSyncSingleCrypto}
+      />
+
+      <TodayAIPlannerModal
+        isOpen={isTodayPlannerOpen}
+        initialMode={todayPlannerMode}
+        onClose={() => setIsTodayPlannerOpen(false)}
+        activeTodayTasks={todayAllActiveTasks}
+        completedTodayTasks={todayCompletedTasks}
+        todayStr={todayDateStr}
+        onApplyTodayPlan={(deferUpdates) => {
+          if (deferUpdates.length === 0) return
+          const map = new Map(deferUpdates.map((d) => [d.taskId, d.newDate]))
+          const previousStates = tasks
+            .filter((t) => map.has(t.id))
+            .map((t) => ({ id: t.id, due_date: t.due_date, is_today: t.is_today }))
+          const now = new Date().toISOString()
+
+          setTasks((prev) =>
+            prev.map((t) => {
+              const newDate = map.get(t.id)
+              if (!newDate) return t
+              const updated = { ...t, due_date: newDate, is_today: false, updated_at: now }
+              window.electronAPI?.updateTask(t.id, { due_date: newDate, is_today: false, updated_at: now })
+              cloudUpdateTask(t.id, { due_date: newDate, is_today: false, updated_at: now })
+              return updated
+            })
+          )
+          showUndoToast(`已智能顺延 ${deferUpdates.length} 项任务，释放今日专注空间`, () => {
+            const prevMap = new Map(previousStates.map((p) => [p.id, p]))
+            setTasks((prev) =>
+              prev.map((t) => {
+                const old = prevMap.get(t.id)
+                if (!old) return t
+                window.electronAPI?.updateTask(t.id, { due_date: old.due_date, is_today: old.is_today })
+                cloudUpdateTask(t.id, { due_date: old.due_date, is_today: old.is_today })
+                return { ...t, due_date: old.due_date, is_today: old.is_today }
+              })
+            )
+          })
+        }}
+        onApplyShutdown={(updates) => {
+          const map = new Map(updates.map((u) => [u.taskId, u]))
+          const now = new Date().toISOString()
+          setTasks((prev) =>
+            prev.map((t) => {
+              const u = map.get(t.id)
+              if (!u || u.disposition === 'keep_today') return t
+              const patch =
+                u.disposition === 'defer_tomorrow'
+                  ? { due_date: u.tomorrowDate, is_today: false, updated_at: now }
+                  : { due_date: '', is_today: false, updated_at: now }
+              window.electronAPI?.updateTask(t.id, patch)
+              cloudUpdateTask(t.id, patch)
+              return { ...t, ...patch }
+            })
+          )
+          showUndoToast('已完成今日晚间收工整理，安心休息吧')
+        }}
+      />
+
+      <InboxTriageModal
+        isOpen={isInboxTriageOpen}
+        onClose={() => setIsInboxTriageOpen(false)}
+        inboxTasks={tasks.filter(
+          (t) =>
+            !t.is_deleted &&
+            t.status !== 'completed' &&
+            !t.is_today &&
+            (!t.due_date || t.due_date === '') &&
+            (!t.task_type || t.task_type === 'normal')
+        )}
+        projects={projects}
+        todayStr={todayDateStr}
+        onApplyTriage={(accepted: InboxTriageSuggestion[]) => {
+          if (accepted.length === 0) return
+          const map = new Map(accepted.map((s) => [s.taskId, s]))
+          const now = new Date().toISOString()
+          setTasks((prev) =>
+            prev.map((t) => {
+              const s = map.get(t.id)
+              if (!s) return t
+              const patch: Partial<Task> = {
+                project_id: s.projectId,
+                priority: s.priority,
+                estimated_minutes: s.estimatedMinutes,
+                due_date: s.suggestedDueDate || '',
+                is_today: s.isToday,
+                updated_at: now,
+              }
+              window.electronAPI?.updateTask(t.id, patch)
+              cloudUpdateTask(t.id, patch)
+              return { ...t, ...patch }
+            })
+          )
+          showUndoToast(`已智能分诊并整理 ${accepted.length} 项收集箱任务`)
+        }}
+      />
+
+      {/* Global Interactive Undo Toast (Agency & Reversibility §16) */}
+      {toastState && (
+        <div
+          onMouseEnter={() => {
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+          }}
+          onMouseLeave={() => {
+            const activeId = toastState.id
+            toastTimerRef.current = setTimeout(() => {
+              setToastState((cur) => (cur?.id === activeId ? null : cur))
+            }, 3500)
+          }}
+          className="fixed bottom-6 left-1/2 z-50 animate-toast-in ytm-modal px-4 py-2.5 rounded-full flex items-center space-x-3 shadow-2xl border border-black/10 dark:border-white/15 no-drag"
+        >
+          <span className="text-xs font-medium text-slate-800 dark:text-white whitespace-nowrap">
+            {toastState.message}
+          </span>
+          {toastState.onUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toastState.onUndo
+                setToastState(null)
+                fn?.()
+              }}
+              className="px-2.5 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-600 dark:text-emerald-300 text-xs font-bold flex items-center space-x-1 cursor-pointer apple-press shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>撤销</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setToastState(null)}
+            className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+            aria-label="关闭提示"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

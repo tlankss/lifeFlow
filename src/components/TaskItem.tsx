@@ -1,37 +1,47 @@
 import React, { useState, useRef, useEffect } from 'react'
 import {
   Check,
-  Clock,
   Play,
   Pause,
   Trash2,
   Edit3,
   Sun,
   Inbox,
-  ArrowRight,
   GripVertical,
   ListTodo,
   ChevronDown,
   Plus,
   X,
-  MoreHorizontal,
+  MoreVertical,
   MessageSquare,
-  Sparkles,
   BookOpen,
+  Activity,
+  Layers,
+  Calendar,
+  ArrowRight,
 } from 'lucide-react'
-import { Task, SubTask } from '../types'
+import { Task, SubTask, ModuleId } from '../types'
+import { ModuleContext } from '../modules/contract'
+import { lookupEnabledModuleForTaskType } from '../modules/registry'
 import { DurationPicker, formatDuration } from './DurationPicker'
+import { DatePicker } from './DatePicker'
 
 interface TaskItemProps {
   task: Task
   isCompact?: boolean
+  viewContext?: string
+  enabledModules?: ModuleId[]
+  moduleContext?: ModuleContext
   onToggleComplete: (task: Task) => void
   onDelete: (id: string) => void
   onEdit: (task: Task) => void
   onToggleTimer?: (task: Task) => void
   onToggleToday?: (task: Task) => void
+  onDeferToTomorrow?: (task: Task) => void
+  onScheduleDate?: (task: Task, dateStr: string) => void
   onOpenReadingProgress?: (task: Task) => void
   onOpenReader?: (task: Task) => void
+  onOpenRunningLog?: (task: Task) => void
   isTimerRunning?: boolean
   footerAction?: React.ReactNode
   showGrip?: boolean
@@ -44,13 +54,19 @@ interface TaskItemProps {
 export const TaskItem: React.FC<TaskItemProps> = ({
   task,
   isCompact = false,
+  viewContext,
+  enabledModules = ['reading', 'running', 'analytics'],
+  moduleContext,
   onToggleComplete,
   onDelete,
   onEdit,
   onToggleTimer,
   onToggleToday,
+  onDeferToTomorrow,
+  onScheduleDate,
   onOpenReadingProgress,
   onOpenReader,
+  onOpenRunningLog,
   isTimerRunning = false,
   footerAction,
   showGrip = false,
@@ -60,42 +76,23 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   onAddSubTask,
 }) => {
   const [isSubtasksExpanded, setIsSubtasksExpanded] = useState(false)
-
-  // Subtask inline editing state on card
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editMinutes, setEditMinutes] = useState(15)
   const [editNotes, setEditNotes] = useState('')
 
-  // Subtask inline quick add state on card
   const [isAddingSubtask, setIsAddingSubtask] = useState(false)
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('')
   const [newSubtaskMinutes, setNewSubtaskMinutes] = useState(15)
 
-  // Floating dropdown menu state (浮窗图标一直显示，移入显示下拉框选项)
   const [isMenuOpen, setIsMenuOpen] = useState(false)
-  const menuTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const [isCompleting, setIsCompleting] = useState(false)
+  const completeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const menuContainerRef = useRef<HTMLDivElement | null>(null)
-
-  const handleMenuMouseEnter = () => {
-    if (menuTimeoutRef.current) {
-      clearTimeout(menuTimeoutRef.current)
-      menuTimeoutRef.current = null
-    }
-    setIsMenuOpen(true)
-  }
-
-  const handleMenuMouseLeave = () => {
-    menuTimeoutRef.current = setTimeout(() => {
-      setIsMenuOpen(false)
-    }, 180)
-  }
 
   useEffect(() => {
     return () => {
-      if (menuTimeoutRef.current) {
-        clearTimeout(menuTimeoutRef.current)
-      }
+      if (completeTimerRef.current) clearTimeout(completeTimerRef.current)
     }
   }, [])
 
@@ -106,39 +103,30 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         setIsMenuOpen(false)
       }
     }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMenuOpen(false)
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    window.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      window.removeEventListener('keydown', handleEsc)
+    }
   }, [isMenuOpen])
 
   const isCompleted = task.status === 'completed'
   const isInProgress = task.status === 'in_progress' || isTimerRunning
-
-  const priorityStyles = {
-    p1: 'bg-red-500/10 text-red-500 dark:text-red-400 border-red-500/20',
-    p2: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
-    p3: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20',
-    p4: 'bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-500/20',
-  }
-
-  const priorityLabels = {
-    p1: 'P1 紧急',
-    p2: 'P2 重要',
-    p3: 'P3 普通',
-    p4: 'P4 低优',
-  }
 
   const subtasks = task.subtasks || []
   const completedSubtasksCount = subtasks.filter((s) => s.completed).length
   const subtasksTotal = subtasks.length
   const subtaskPercentage =
     subtasksTotal > 0 ? Math.round((completedSubtasksCount / subtasksTotal) * 100) : 0
-  const subtasksTotalMinutes = subtasks.reduce(
-    (acc, st) => acc + (st.estimated_minutes || 15),
-    0
-  )
-  // 如果有子任务，主任务用时直接使用子任务用时合集
+  const subtasksTotalMinutes = subtasks.reduce((acc, st) => acc + (st.estimated_minutes || 15), 0)
   const displayEstimatedMinutes =
-    subtasksTotal > 0 ? subtasksTotalMinutes : (task.estimated_minutes || 30)
+    subtasksTotal > 0 ? subtasksTotalMinutes : task.estimated_minutes || 30
 
   const startEditingSubtask = (st: SubTask) => {
     setEditingSubtaskId(st.id)
@@ -170,282 +158,562 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     }
   }
 
+  const handleInterruptibleToggleComplete = (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (isCompleted) {
+      onToggleComplete(task)
+      return
+    }
+    if (isCompleting) {
+      // 可中断/可反悔：在收拢动画落地前再次点击，立即取消完成提交 (§3)
+      if (completeTimerRef.current) clearTimeout(completeTimerRef.current)
+      completeTimerRef.current = null
+      setIsCompleting(false)
+      return
+    }
+    setIsCompleting(true)
+    completeTimerRef.current = setTimeout(() => {
+      setIsCompleting(false)
+      completeTimerRef.current = null
+      onToggleComplete(task)
+    }, 340)
+  }
+
+  // 显性优先级圆圈勾选框（0.1秒直观可点，支持即时按压反馈与领域微徽章配合）
+  const renderCheckboxCircle = () => {
+    const checkedVisual = isCompleted || isCompleting
+    const ringColor =
+      task.priority === 'p1'
+        ? 'border-rose-400 hover:bg-rose-400/20'
+        : task.priority === 'p2'
+        ? 'border-amber-400 hover:bg-amber-400/20'
+        : task.priority === 'p3'
+        ? 'border-sky-400 hover:bg-sky-400/20'
+        : 'border-slate-400/60 dark:border-zinc-500 hover:border-emerald-400'
+
+    return (
+      <button
+        type="button"
+        onClick={handleInterruptibleToggleComplete}
+        title={checkedVisual ? '取消完成标记' : '直接勾选完成（支持微秒内再次点击反悔）'}
+        aria-label={checkedVisual ? '取消完成标记' : '勾选完成'}
+        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 apple-press cursor-pointer transition-all duration-150 ${
+          checkedVisual
+            ? 'bg-emerald-500 border-emerald-500 text-white scale-105 shadow-xs shadow-emerald-500/30 animate-apple-pop'
+            : ringColor
+        }`}
+      >
+        {checkedVisual && <Check className="w-3 h-3 stroke-[3]" />}
+      </button>
+    )
+  }
+
+  const renderDomainBadge = () => {
+    if (isTimerRunning) {
+      return (
+        <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-500 dark:text-emerald-300 text-[10px] font-mono font-bold shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span>FOCUS</span>
+        </span>
+      )
+    }
+    if (task.task_type === 'running') {
+      const km = task.running_meta?.actual_distance_km || task.running_meta?.target_distance_km || 5
+      return (
+        <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-orange-500/15 border border-orange-400/30 text-orange-500 dark:text-orange-300 text-[10px] font-mono font-bold shrink-0">
+          <Activity className="w-2.5 h-2.5" />
+          <span>{km}K</span>
+        </span>
+      )
+    }
+    if (task.task_type === 'reading') {
+      return (
+        <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-600 dark:text-sky-300 text-[10px] font-mono font-bold shrink-0">
+          <BookOpen className="w-2.5 h-2.5" />
+          <span>{task.reading_meta ? `P.${task.reading_meta.start_page}` : 'READ'}</span>
+        </span>
+      )
+    }
+    return null
+  }
+
+  // 解析是否归属已启用的热插拔扩展模块（若模块已拆卸则自动降级为标准 Core 任务行）
+  const activePluginMod = lookupEnabledModuleForTaskType(task.task_type, enabledModules)
+
+  // 生成简洁副标题（去重：子步骤进度已由交互胶囊独立承载，且剔除与分组头重复的【第X阶段...】前缀）
+  const subtitleParts: string[] = []
+  if (activePluginMod?.taskIntegration?.formatSubtitle) {
+    subtitleParts.push(...activePluginMod.taskIntegration.formatSubtitle(task, displayEstimatedMinutes))
+  } else {
+    subtitleParts.push(formatDuration(displayEstimatedMinutes))
+  }
+  if (task.due_date && !task.is_today) {
+    subtitleParts.push(task.due_date)
+  }
+  if (task.notes) {
+    const cleanNotes = task.notes
+      .replace(/^【[^】]{1,24}】\s*/g, '')
+      .trim()
+    const isRedundantRunningNotes =
+      task.task_type === 'running' &&
+      /^(?:目标距离|目标配速)/.test(cleanNotes) &&
+      cleanNotes.length < 40
+    const isAlreadyIncluded = subtitleParts.some((p) => cleanNotes === p)
+    if (cleanNotes && !isRedundantRunningNotes && !isAlreadyIncluded && subtitleParts.length < 3) {
+      subtitleParts.push(cleanNotes)
+    }
+  }
+
+  const isEffectivelyCompleted = isCompleted || isCompleting
+
+  const domainBadge = renderDomainBadge()
+  const displayTitle = domainBadge
+    ? task.title.replace(/^[\s\uFEFF\xA0]*[📖🏃📚⚡🔥🎯☕️]\s*/u, '').trim() || task.title
+    : task.title
+
   return (
     <div
-      className={`group relative ${
-        isCompact ? 'p-2.5 px-3' : 'p-3.5'
-      } rounded-2xl apple-card apple-press-subtle no-drag ${
-        isCompleted
-          ? 'bg-slate-100/60 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800/60 opacity-60'
+      draggable={!isEffectivelyCompleted}
+      onDragStart={(e) => {
+        if (isEffectivelyCompleted) return
+        e.dataTransfer.setData('text/taskflow-id', task.id)
+        e.dataTransfer.setData('text/plain', task.id)
+        e.dataTransfer.effectAllowed = 'move'
+        window.dispatchEvent(new CustomEvent('taskflow:drag-state', { detail: true }))
+      }}
+      onDragEnd={() => {
+        window.dispatchEvent(new CustomEvent('taskflow:drag-state', { detail: false }))
+      }}
+      className={`group relative rounded-xl transition-all duration-200 no-drag apple-press-subtle ${
+        isCompact ? 'px-3 py-1.5' : 'px-3.5 py-2.5'
+      } ${
+        isCompleting
+          ? 'opacity-45 translate-x-1 bg-emerald-500/[0.06]'
+          : isCompleted
+          ? 'opacity-50 hover:opacity-80 hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
           : isTimerRunning
-          ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-[#07C160]/60 shadow-lg shadow-[#07C160]/10 ring-2 ring-[#07C160]/30'
+          ? 'bg-emerald-500/[0.08] dark:bg-emerald-500/[0.12] border border-emerald-500/30'
           : isInProgress
-          ? 'bg-emerald-50/30 dark:bg-emerald-950/20 border-[#07C160]/30'
-          : task.is_today
-          ? 'border-amber-400/40 dark:border-amber-500/30 bg-gradient-to-br from-amber-500/[0.05] via-amber-500/[0.01] to-white dark:to-slate-900/60 ring-1 ring-amber-400/20 shadow-sm hover:border-amber-400/60'
-          : 'hover:border-[#07C160]/40 dark:hover:border-[#07C160]/40'
+          ? 'bg-emerald-500/[0.04] dark:bg-white/[0.04]'
+          : 'hover:bg-black/[0.045] dark:hover:bg-white/[0.065] hover:-translate-y-[1px] hover:shadow-sm'
       }`}
     >
-      {/* 当日聚焦艺术太阳背景水印 */}
-      {task.is_today && (
-        <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none select-none">
-          <div className="absolute -right-3 -bottom-3 opacity-[0.07] dark:opacity-[0.12] text-amber-500">
-            <Sun className="w-24 h-24 -rotate-12 stroke-[1.25]" />
-          </div>
-        </div>
-      )}
-
-      {/* Card Header: Checkbox + Title + 浮窗图标与下拉框选项 */}
-      <div className="flex items-start space-x-2.5 relative">
-        {/* Animated Checkbox with Instant Press Feedback & Spring Pop (§1, §4) */}
-        <button
-          type="button"
-          onClick={() => onToggleComplete(task)}
-          className={`mt-0.5 w-5 h-5 rounded-lg border flex items-center justify-center apple-press active:scale-[0.8] shrink-0 ${
-            isCompleted
-              ? 'bg-gradient-to-tr from-[#07C160] to-[#05AD56] border-[#07C160] text-white shadow-sm shadow-[#07C160]/30 animate-apple-pop'
-              : 'border-slate-300 dark:border-slate-600/80 hover:border-[#07C160] bg-white dark:bg-slate-900/60 hover:bg-[#07C160]/10 text-transparent transition-colors duration-150'
-          }`}
-        >
-          <Check className="w-3.5 h-3.5 stroke-[3]" />
-        </button>
-
-        {/* Task Content: Title & Notes */}
-        <div className="flex-1 min-w-0 pr-1">
-          <div className="flex items-center space-x-1.5 min-w-0">
-            {task.is_today && (
-              <span title="今日聚焦事项" className="shrink-0 text-amber-500">
-                <Sun className="w-3.5 h-3.5 fill-amber-500/20" />
-              </span>
-            )}
-            {task.task_type === 'reading' && (
-              <span title="AI 阅读规划任务" className="shrink-0 text-blue-500">
-                <BookOpen className="w-3.5 h-3.5" />
-              </span>
-            )}
-            <h3
-              className={`text-sm font-medium leading-snug break-words ${
-                isCompleted
-                  ? 'line-through text-slate-400 dark:text-slate-500'
-                  : 'text-slate-800 dark:text-slate-100 group-hover:text-slate-900 dark:group-hover:text-white'
-              }`}
-            >
-              {task.title}
-            </h3>
-          </div>
-
-          {task.notes && (
-            <p
-              className={`mt-0.5 text-xs text-slate-500 dark:text-slate-400 ${
-                isCompact ? 'line-clamp-1' : 'line-clamp-2'
-              } leading-relaxed break-words`}
-            >
-              {task.notes}
-            </p>
-          )}
-        </div>
-
-        {/* 浮窗图标一直显示 移入显示下拉框 选项 */}
-        <div
-          ref={menuContainerRef}
-          onMouseEnter={handleMenuMouseEnter}
-          onMouseLeave={handleMenuMouseLeave}
-          className="relative shrink-0 flex items-center space-x-1"
-        >
+      {/* Main Clean Task Row */}
+      <div className="flex items-center justify-between gap-3">
+        {/* Left: Explicit Priority Circle + Domain Badge + 2-Line Typography */}
+        <div className="flex items-center space-x-3 min-w-0 flex-1">
           {showGrip && (
             <div
-              title="按住可拖动至其他状态列"
-              className="p-1 text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing hover:text-slate-500 transition-colors"
+              title="按住可拖动至其他状态列或侧栏视图"
+              className="p-0.5 text-slate-300 dark:text-white/25 cursor-grab active:cursor-grabbing hover:text-slate-600 dark:hover:text-white/70 transition-colors shrink-0"
             >
               <GripVertical className="w-3.5 h-3.5" />
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              setIsMenuOpen((prev) => !prev)
-            }}
-            title="任务选项"
-            className={`p-1.5 rounded-lg border apple-press ${
-              isMenuOpen
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600 shadow-sm'
-                : 'bg-white/80 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-slate-200/80 dark:border-white/10 shadow-xs'
-            }`}
+          {renderCheckboxCircle()}
+
+          <div
+            onClick={() => onEdit(task)}
+            className="min-w-0 flex-1 cursor-pointer"
           >
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </button>
-
-          {/* 移入显示下拉框 选项 (Apple Frosted Acrylic Material §12) */}
-          {isMenuOpen && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-full mt-1.5 w-48 apple-glass rounded-2xl shadow-apple-modal p-1.5 z-50 animate-apple-spring-in space-y-0.5"
-            >
-              {/* 阅读进度记页码打卡 */}
-              {task.task_type === 'reading' && onOpenReadingProgress && (
+            <div className="flex items-center space-x-2 min-w-0">
+              {domainBadge}
+              <h3
+                className={`text-[13.5px] font-semibold leading-snug truncate transition-all ${
+                  isEffectivelyCompleted
+                    ? 'line-through text-slate-400 dark:text-white/40'
+                    : isTimerRunning
+                    ? 'text-emerald-600 dark:text-emerald-300'
+                    : 'text-slate-900 dark:text-white'
+                }`}
+              >
+                {displayTitle}
+              </h3>
+              {task.priority === 'p1' && !isEffectivelyCompleted && (
+                <span className="px-1 py-0.2 rounded-[4px] bg-rose-500/15 text-rose-500 dark:text-rose-300 text-[9px] font-extrabold leading-tight shrink-0">
+                  P1
+                </span>
+              )}
+              {isCompact && subtasksTotal > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false)
-                    onOpenReadingProgress(task)
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setIsSubtasksExpanded((prev) => !prev)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 apple-press text-left"
+                  className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md bg-black/[0.04] dark:bg-white/[0.07] hover:bg-emerald-500/15 text-[10px] font-mono text-slate-500 dark:text-white/65 hover:text-emerald-500 dark:hover:text-emerald-300 shrink-0 cursor-pointer transition-colors"
+                  title="点击展开/收起子步骤"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                  <span>记录阅读进度与心得</span>
+                  <ListTodo className="w-2.5 h-2.5 text-emerald-500" />
+                  <span>{completedSubtasksCount}/{subtasksTotal}</span>
                 </button>
               )}
+            </div>
 
-              {/* 一键流转到 Today / 移回 Inbox 按钮 */}
-              {!isCompleted && onToggleToday && (
+            {!isCompact && (
+              <div className="flex items-center space-x-2 mt-1 min-w-0">
+                {subtasksTotal > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setIsSubtasksExpanded((prev) => !prev)
+                    }}
+                    className={`inline-flex items-center space-x-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 cursor-pointer transition-colors ${
+                      isSubtasksExpanded
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                        : 'bg-black/[0.04] dark:bg-white/[0.07] text-slate-600 dark:text-white/65 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
+                    }`}
+                    title="点击展开/收起子步骤清单"
+                  >
+                    <ListTodo className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      {completedSubtasksCount}/{subtasksTotal}
+                    </span>
+                    <ChevronDown
+                      className={`w-2.5 h-2.5 opacity-60 transition-transform duration-150 ${
+                        isSubtasksExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+                <p className="text-[11.5px] text-slate-500 dark:text-white/50 truncate">
+                  {subtitleParts.join(' · ')}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Calm Action Cluster (reveals secondary pills smoothly on hover/focus) */}
+        <div className="flex items-center space-x-1 shrink-0">
+          {footerAction && <div className="shrink-0">{footerAction}</div>}
+
+          {/* Plugin Row Action Slot (模块已拆卸时自动隐藏，零耦合) */}
+          {activePluginMod?.taskIntegration?.renderRowActions &&
+            moduleContext &&
+            activePluginMod.taskIntegration.renderRowActions(task, moduleContext)}
+
+          {/* 兜底直传回调兼容（若未注入 moduleContext） */}
+          {!moduleContext && activePluginMod?.id === 'reading' && task.reading_meta && (
+            <>
+              {onOpenReader && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false)
-                    onToggleToday(task)
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-400 apple-press text-left"
-                >
-                  {task.is_today ? (
-                    <>
-                      <Inbox className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      <span>移出今日，存入 Inbox</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                      <span>纳入今日 Today 聚焦</span>
-                    </>
-                  )}
-                </button>
-              )}
-
-              {/* 专注计时按钮 */}
-              {!isCompleted && onToggleTimer && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false)
-                    onToggleTimer(task)
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#07C160]/10 hover:text-[#07C160] apple-press text-left"
-                >
-                  {isTimerRunning ? (
-                    <>
-                      <Pause className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
-                      <span>暂停专注计时</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
-                      <span>开启专注计时</span>
-                    </>
-                  )}
-                </button>
-              )}
-
-              {/* 直接沉浸阅读 */}
-              {task.reading_meta && onOpenReader && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMenuOpen(false)
+                  onClick={(e) => {
+                    e.stopPropagation()
                     onOpenReader(task)
                   }}
-                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#07C160] hover:bg-[#07C160]/10 apple-press text-left"
+                  className="ytm-pill-btn px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
-                  <span>打开电子书开始阅读</span>
+                  读原书
                 </button>
               )}
+              {onOpenReadingProgress && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenReadingProgress(task)
+                  }}
+                  className="ytm-pill-btn px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                >
+                  记页码
+                </button>
+              )}
+            </>
+          )}
 
-              {/* 编辑任务详情 */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMenuOpen(false)
-                  onEdit(task)
-                }}
-                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 apple-press text-left"
-              >
-                <Edit3 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                <span>编辑任务详情</span>
-              </button>
+          {!moduleContext && activePluginMod?.id === 'running' && onOpenRunningLog && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenRunningLog(task)
+              }}
+              className="ytm-pill-btn px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+            >
+              {isCompleted ? '查看成绩' : '配速打卡'}
+            </button>
+          )}
 
-              <div className="my-1 border-t border-black/5 dark:border-white/10" />
-
-              {/* 删除任务 */}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMenuOpen(false)
-                  onDelete(task.id)
-                }}
-                className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 apple-press text-left"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span>删除任务</span>
-              </button>
+          {/* 待整理 quick triage actions */}
+          {!isCompleted && viewContext === 'inbox' && (
+            <div
+              className="flex items-center space-x-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {onDeferToTomorrow && (
+                <button
+                  type="button"
+                  onClick={() => onDeferToTomorrow(task)}
+                  className="opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100 focus:opacity-100 focus:translate-x-0 focus:scale-100 ytm-pill-btn px-2 py-1 rounded-full text-[11px] font-medium cursor-pointer flex items-center space-x-1 transition-[opacity,transform,background-color,border-color] duration-200 ease-apple-spring"
+                  title="排期到明天并移入日程表"
+                >
+                  <ArrowRight className="w-3 h-3 text-sky-400" />
+                  <span>明天</span>
+                </button>
+              )}
+              {onScheduleDate && (
+                <div className="opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100 focus-within:opacity-100 focus-within:translate-x-0 focus-within:scale-100 transition-[opacity,transform] duration-200 ease-apple-spring">
+                  <DatePicker
+                    value={task.due_date || undefined}
+                    onChange={(dateStr) => {
+                      if (dateStr) onScheduleDate(task, dateStr)
+                    }}
+                    placeholder="选日期"
+                    size="xs"
+                    align="right"
+                    title="为待整理任务指定排期日期"
+                  />
+                </div>
+              )}
+              {onToggleToday && (
+                <button
+                  type="button"
+                  onClick={() => onToggleToday(task)}
+                  className="ytm-pill-btn px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer flex items-center space-x-1 apple-press"
+                  title="直接安排到今天执行"
+                >
+                  <Sun className="w-3 h-3 text-amber-400" />
+                  <span>今天</span>
+                </button>
+              )}
             </div>
           )}
+
+          {/* Fallback quick promote if outside inbox view with unscheduled task */}
+          {!isCompleted && viewContext !== 'inbox' && !task.is_today && !task.due_date && onToggleToday && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onToggleToday(task)
+              }}
+              className="opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100 focus:opacity-100 focus:translate-x-0 focus:scale-100 ytm-pill-btn px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-[opacity,transform,background-color,border-color] duration-200 ease-apple-spring"
+              title="直接安排到今天执行"
+            >
+              移入今天
+            </button>
+          )}
+
+          {/* 今天视图：做不完时 1 秒顺延到明天（悬浮/焦点显现，消除每行重复按钮墙） */}
+          {!isCompleted && viewContext === 'today' && onDeferToTomorrow && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onDeferToTomorrow(task)
+              }}
+              className="opacity-0 translate-x-2 scale-95 group-hover:opacity-100 group-hover:translate-x-0 group-hover:scale-100 focus:opacity-100 focus:translate-x-0 focus:scale-100 px-2.5 py-1 rounded-full ytm-pill-btn text-[11px] font-medium flex items-center space-x-1 cursor-pointer transition-[opacity,transform,background-color,border-color] duration-200 ease-apple-spring"
+              title="今日做不完，顺延到明天日程"
+            >
+              <ArrowRight className="w-3 h-3 text-sky-400" />
+              <span>明天</span>
+            </button>
+          )}
+
+          {/* Focus Launch Pill (静止时仅保留轻图标，悬浮/焦点平滑展开文字，保持界面呼吸感) */}
+          {!isCompleted &&
+            viewContext !== 'inbox' &&
+            onToggleTimer && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleTimer(task)
+                }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center apple-press cursor-pointer border ${
+                  isTimerRunning
+                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-500 dark:text-emerald-300'
+                    : 'border-transparent text-slate-500 dark:text-white/55 hover:text-slate-900 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10] group-hover:border-black/15 dark:group-hover:border-white/20 group-hover:bg-black/[0.03] dark:group-hover:bg-white/[0.05]'
+                }`}
+                title="开启全屏沉浸专注"
+              >
+                {isTimerRunning ? <Pause className="w-3 h-3 shrink-0" /> : <Play className="w-3 h-3 fill-current shrink-0" />}
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-200 ease-apple-spring ${
+                    isTimerRunning
+                      ? 'max-w-[48px] opacity-100 ml-1'
+                      : 'max-w-0 opacity-0 ml-0 group-hover:max-w-[36px] group-hover:opacity-100 group-hover:ml-1 group-focus-visible:max-w-[36px] group-focus-visible:opacity-100 group-focus-visible:ml-1'
+                  }`}
+                >
+                  {isTimerRunning ? '专注中' : '专注'}
+                </span>
+              </button>
+            )}
+
+          {/* Vertical 3-Dots Dropdown Menu (⋮) — click-only to prevent hover misfires */}
+          <div
+            ref={menuContainerRef}
+            className="relative"
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                setIsMenuOpen((prev) => !prev)
+              }}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-label="更多选项"
+              title="更多选项"
+              className={`p-1.5 rounded-full transition-colors cursor-pointer ${
+                isMenuOpen
+                  ? 'text-slate-900 dark:text-white bg-black/8 dark:bg-white/15'
+                  : 'text-slate-400 dark:text-white/55 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10'
+              }`}
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
+
+            {isMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full mt-1.5 w-48 apple-glass rounded-2xl shadow-apple-modal p-1.5 z-50 animate-apple-spring-in space-y-0.5"
+              >
+                {activePluginMod?.id === 'reading' && onOpenReadingProgress && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenReadingProgress(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 apple-press text-left"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span>记录阅读进度与心得</span>
+                  </button>
+                )}
+
+                {activePluginMod?.id === 'running' && onOpenRunningLog && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenRunningLog(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-orange-600 dark:text-orange-400 hover:bg-orange-500/10 apple-press text-left"
+                  >
+                    <Activity className="w-3.5 h-3.5 shrink-0" />
+                    <span>记录跑步配速与心率打卡</span>
+                  </button>
+                )}
+
+                {!isCompleted && onToggleToday && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onToggleToday(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-500/10 hover:text-amber-500 apple-press text-left"
+                  >
+                    {task.is_today ? (
+                      <>
+                        <Inbox className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>移出今日，存入待整理</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>移入今天执行</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!isCompleted && onDeferToTomorrow && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onDeferToTomorrow(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-sky-500/10 hover:text-sky-500 apple-press text-left"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span>推迟 / 排期到明天</span>
+                  </button>
+                )}
+
+                {!isCompleted && onToggleTimer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onToggleTimer(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-emerald-500/10 hover:text-emerald-500 apple-press text-left"
+                  >
+                    {isTimerRunning ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span>退出专注计时</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span>开启全屏专注</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {task.reading_meta && onOpenReader && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMenuOpen(false)
+                      onOpenReader(task)
+                    }}
+                    className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 apple-press text-left"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span>打开电子书开始阅读</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false)
+                    onEdit(task)
+                  }}
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 apple-press text-left"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>编辑任务详情</span>
+                </button>
+
+                <div className="my-1 border-t border-black/5 dark:border-white/10" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false)
+                    onDelete(task.id)
+                  }}
+                  className="w-full flex items-center space-x-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10 apple-press text-left"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>删除任务</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Subtasks Progress Bar & Inline Checklist (支持卡片就地勾选、编辑、删除与加项) */}
-      {(subtasksTotal > 0 || isAddingSubtask) && (
-        <div className={`${isCompact ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'} border-t border-black/[0.04] dark:border-white/5 space-y-1.5`}>
-          <div
-            onClick={(e) => {
-              e.stopPropagation()
-              setIsSubtasksExpanded(!isSubtasksExpanded)
-            }}
-            className="flex items-center justify-between cursor-pointer group/st select-none py-0.5"
-            title="点击展开/收起子任务清单"
-          >
-            <div className="flex items-center space-x-1.5">
-              <ListTodo className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
-              <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                子任务 ({completedSubtasksCount}/{subtasksTotal})
-              </span>
-              {subtasksTotal > 0 && completedSubtasksCount === subtasksTotal && (
-                <span className="text-[10px] text-[#07C160] font-semibold flex items-center space-x-0.5">
-                  <span>全完成</span>
-                  <Check className="w-2.5 h-2.5 stroke-[3]" />
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center space-x-2 shrink-0">
-              {subtasksTotal > 0 && (
-                <>
-                  <div className="w-14 h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full bg-[#07C160] transition-all duration-300 rounded-full"
-                      style={{ width: `${subtaskPercentage}%` }}
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
-                    {subtaskPercentage}%
-                  </span>
-                </>
-              )}
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 group-hover/st:text-slate-700 dark:group-hover/st:text-slate-200 transition-transform duration-200 ${
-                  isSubtasksExpanded ? 'rotate-180' : ''
-                }`}
-              />
-            </div>
-          </div>
-
-          {/* Expanded Subtasks List (可就地勾选、改名、调时间、删减、加项) */}
+      {/* Expandable Subtasks Checklist (Only occupies vertical space when expanded!) */}
+      {(isSubtasksExpanded || isAddingSubtask) && (
+        <div className="mt-2 pl-9 pr-2 pt-2 border-t border-black/[0.05] dark:border-white/[0.06] space-y-1.5">
           {isSubtasksExpanded && (
             <div className="space-y-1 pt-1 max-h-56 overflow-y-auto">
               {subtasks.map((st) => (
                 <div key={st.id}>
                   {editingSubtaskId === st.id ? (
-                    /* Inline Edit Mode */
                     <div
                       onClick={(e) => e.stopPropagation()}
                       className="p-1.5 bg-black/[0.04] dark:bg-white/[0.06] rounded-lg text-xs space-y-1.5"
@@ -460,38 +728,26 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                             if (e.key === 'Escape') setEditingSubtaskId(null)
                           }}
                           autoFocus
-                          placeholder="子任务名称..."
-                          className="flex-1 min-w-0 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#07C160]"
+                          className="flex-1 min-w-0 px-2 py-0.5 rounded bg-white dark:bg-black/40 border border-slate-300 dark:border-white/15 text-xs focus:outline-none focus:border-emerald-500"
                         />
-                        <DurationPicker
-                          value={editMinutes}
-                          onChange={setEditMinutes}
-                          size="sm"
-                        />
+                        <DurationPicker value={editMinutes} onChange={setEditMinutes} size="sm" />
                         <button
                           type="button"
                           onClick={() => saveEditingSubtask(st.id)}
-                          className="p-1 rounded bg-[#07C160] text-white hover:bg-[#06AD56]"
-                          title="保存修改"
+                          className="p-1 rounded-full bg-emerald-500 text-white"
                         >
                           <Check className="w-3 h-3 stroke-[3]" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingSubtaskId(null)}
-                          className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                          title="取消"
+                          className="p-1 rounded-full text-slate-400"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       </div>
-
-                      {/* Inline Note input */}
-                      <div className="flex items-center space-x-1.5 pt-1 border-t border-black/[0.04] dark:border-white/5">
-                        <span className="text-[10px] text-[#07C160] font-medium shrink-0 flex items-center space-x-0.5">
-                          <MessageSquare className="w-3 h-3" />
-                          <span>成果备注:</span>
-                        </span>
+                      <div className="flex items-center space-x-1.5 pt-1 border-t border-black/5 dark:border-white/5">
+                        <MessageSquare className="w-3 h-3 text-emerald-500 shrink-0" />
                         <input
                           type="text"
                           value={editNotes}
@@ -499,13 +755,12 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') saveEditingSubtask(st.id)
                           }}
-                          placeholder="记录步骤心得、成果结论 (作为AI总结数据源)..."
-                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-700 dark:text-slate-300 focus:outline-none focus:border-[#07C160]"
+                          placeholder="记录步骤心得..."
+                          className="flex-1 min-w-0 px-1.5 py-0.5 rounded bg-white dark:bg-black/40 border border-slate-200 dark:border-white/10 text-[11px]"
                         />
                       </div>
                     </div>
                   ) : (
-                    /* Display Mode */
                     <div className="py-1 px-1.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors group/item text-xs space-y-0.5">
                       <div className="flex items-center space-x-2">
                         <button
@@ -516,8 +771,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                           }}
                           className={`w-3.5 h-3.5 rounded flex items-center justify-center border transition-all shrink-0 ${
                             st.completed
-                              ? 'bg-[#07C160] border-[#07C160] text-white'
-                              : 'border-slate-300 dark:border-slate-600 hover:border-[#07C160] bg-white dark:bg-slate-900'
+                              ? 'bg-emerald-500 border-emerald-500 text-white'
+                              : 'border-slate-300 dark:border-white/30 hover:border-emerald-500'
                           }`}
                         >
                           {st.completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
@@ -527,21 +782,15 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                             e.stopPropagation()
                             onToggleSubTask?.(task.id, st.id)
                           }}
-                          className={`break-words min-w-0 flex-1 leading-snug cursor-pointer select-none transition-colors ${
-                            st.completed
-                              ? 'line-through text-slate-400 dark:text-slate-500'
-                              : 'text-slate-700 dark:text-slate-200'
+                          className={`break-words min-w-0 flex-1 leading-snug cursor-pointer ${
+                            st.completed ? 'line-through text-slate-400 dark:text-white/35' : 'text-slate-700 dark:text-white/85'
                           }`}
                         >
                           {st.title}
                         </span>
-
-                        {/* Time badge */}
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono shrink-0 px-1 py-0.2 rounded bg-black/[0.03] dark:bg-white/[0.04]">
-                          ⏱ {formatDuration(st.estimated_minutes || 15)}
+                        <span className="text-[10px] text-slate-400 dark:text-white/40 font-mono shrink-0">
+                          {formatDuration(st.estimated_minutes || 15)}
                         </span>
-
-                        {/* Quick action buttons on hover: edit & delete */}
                         <div className="opacity-0 group-hover/item:opacity-100 flex items-center space-x-0.5 transition-opacity shrink-0">
                           <button
                             type="button"
@@ -549,8 +798,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                               e.stopPropagation()
                               startEditingSubtask(st)
                             }}
-                            className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10"
-                            title="编辑子任务/修改备注与用时"
+                            className="p-1 rounded-full text-slate-400 hover:text-white"
                           >
                             <Edit3 className="w-3 h-3" />
                           </button>
@@ -560,26 +808,21 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                               e.stopPropagation()
                               onDeleteSubTask?.(task.id, st.id)
                             }}
-                            className="p-1 rounded text-slate-400 hover:text-red-500 hover:bg-red-500/10"
-                            title="删除此子项"
+                            className="p-1 rounded-full text-slate-400 hover:text-red-400"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
-
-                      {/* Display subtask completion note if exists */}
                       {st.notes && (
                         <div
                           onClick={(e) => {
                             e.stopPropagation()
                             startEditingSubtask(st)
                           }}
-                          title="点击修改成果备注"
-                          className="text-[10px] text-slate-500 dark:text-slate-400 pl-5.5 flex items-center space-x-1 cursor-pointer hover:text-[#07C160] transition-colors"
+                          className="text-[10px] text-slate-500 dark:text-white/45 pl-5.5 truncate cursor-pointer"
                         >
-                          <span className="text-[#07C160]">💬</span>
-                          <span className="truncate">{st.notes}</span>
+                          {st.notes}
                         </div>
                       )}
                     </div>
@@ -587,15 +830,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                 </div>
               ))}
 
-              {/* Quick inline add subtask on the card */}
               {isAddingSubtask ? (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="flex items-center space-x-1.5 py-1 px-1 bg-black/[0.03] dark:bg-white/[0.04] rounded-lg text-xs pt-1.5"
+                  className="flex items-center space-x-1.5 pt-1"
                 >
                   <input
                     type="text"
-                    placeholder="输入子步骤，按 Enter 确认..."
+                    placeholder="输入子步骤..."
                     value={newSubtaskTitle}
                     onChange={(e) => setNewSubtaskTitle(e.target.value)}
                     onKeyDown={(e) => {
@@ -603,27 +845,21 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                       if (e.key === 'Escape') setIsAddingSubtask(false)
                     }}
                     autoFocus
-                    className="flex-1 min-w-0 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#07C160]"
+                    className="flex-1 min-w-0 px-2 py-0.5 rounded bg-white dark:bg-black/40 border border-slate-300 dark:border-white/15 text-xs focus:outline-none"
                   />
-                  <DurationPicker
-                    value={newSubtaskMinutes}
-                    onChange={setNewSubtaskMinutes}
-                    size="sm"
-                  />
+                  <DurationPicker value={newSubtaskMinutes} onChange={setNewSubtaskMinutes} size="sm" />
                   <button
                     type="button"
                     onClick={handleAddNewSubtask}
                     disabled={!newSubtaskTitle.trim()}
-                    className="p-1 rounded bg-[#07C160] disabled:opacity-40 text-white hover:bg-[#06AD56]"
-                    title="添加"
+                    className="p-1 rounded-full bg-emerald-500 text-white disabled:opacity-40"
                   >
                     <Plus className="w-3 h-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsAddingSubtask(false)}
-                    className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-                    title="取消"
+                    className="p-1 rounded-full text-slate-400"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -635,7 +871,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                     e.stopPropagation()
                     setIsAddingSubtask(true)
                   }}
-                  className="w-full py-1 text-center text-[11px] text-[#07C160] hover:text-[#06AD56] hover:bg-[#07C160]/5 rounded-md transition-colors flex items-center justify-center space-x-1"
+                  className="w-full py-1 text-center text-[11px] text-emerald-500 hover:bg-emerald-500/10 rounded-full transition-colors flex items-center justify-center space-x-1"
                 >
                   <Plus className="w-3 h-3" />
                   <span>添加子步骤</span>
@@ -645,76 +881,6 @@ export const TaskItem: React.FC<TaskItemProps> = ({
           )}
         </div>
       )}
-
-      {/* Card Footer: Metadata on left, Status Transition action on right */}
-      <div className={`${isCompact ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'} border-t border-black/[0.04] dark:border-white/5 flex items-center justify-between gap-2`}>
-        <div className="flex items-center flex-wrap gap-1.5 text-[10px]">
-          <span
-            className={`shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded font-semibold border ${
-              priorityStyles[task.priority]
-            }`}
-          >
-            {priorityLabels[task.priority]}
-          </span>
-
-          {task.reading_meta && (
-            <div className="flex items-center space-x-1 shrink-0 whitespace-nowrap">
-              {onOpenReader && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpenReader(task)
-                  }}
-                  className="hover:bg-[#07C160]/20 transition-colors flex items-center space-x-1 px-1.5 py-0.5 rounded bg-[#07C160]/10 text-[#07C160] font-medium border border-[#07C160]/25"
-                  title="点击直接打开电子书沉浸阅读"
-                >
-                  <BookOpen className="w-3 h-3" />
-                  <span>读原书</span>
-                </button>
-              )}
-              <span
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onOpenReadingProgress?.(task)
-                }}
-                className="cursor-pointer hover:bg-blue-500/20 transition-colors flex items-center space-x-1 px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20"
-                title="点击记录或更新实际读到的页码"
-              >
-                <span>P{task.reading_meta.start_page}~P{task.reading_meta.end_page}</span>
-                <span className="text-[9px] underline ml-0.5">打卡</span>
-              </span>
-            </div>
-          )}
-
-          <span
-            title={subtasksTotal > 0 ? `已按子任务用时合并: ${formatDuration(subtasksTotalMinutes, true)}` : `预估用时: ${formatDuration(displayEstimatedMinutes, true)}`}
-            className="flex items-center space-x-1 shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-black/[0.03] dark:bg-white/[0.04] text-slate-500 dark:text-slate-400"
-          >
-            <Clock className="w-3 h-3 text-slate-400" />
-            <span>{formatDuration(displayEstimatedMinutes)}</span>
-          </span>
-
-          {task.actual_minutes > 0 && (
-            <span className="text-[#07C160] font-medium shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-[#07C160]/10 border border-[#07C160]/20">
-              已专注 {task.actual_minutes}m
-            </span>
-          )}
-
-          {task.due_date && !task.is_today && (
-            <span className="shrink-0 whitespace-nowrap text-slate-400 dark:text-slate-500">
-              📅 {task.due_date}
-            </span>
-          )}
-        </div>
-
-        {/* Embedded Footer Action */}
-        {footerAction && (
-          <div className="shrink-0">
-            {footerAction}
-          </div>
-        )}
-      </div>
     </div>
   )
 }

@@ -23,10 +23,17 @@ import {
   CheckCircle2,
   AlertCircle,
   ExternalLink,
+  Image as ImageIcon,
+  Sliders,
 } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import { Project, Task, ParsedTaskItem, SubTask } from '../types'
 import { formatDuration } from './DurationPicker'
+import { smartLocalTextParser } from '../lib/smartTextParser'
+import { extractJsonFromAIResponse } from '../services/taskAI'
+import { compressImageFile, formatByteSize } from '../services/imageCompression'
+import { useModalDismiss } from '../hooks/useModalDismiss'
+import { CustomSelect } from './CustomSelect'
 
 interface SmartBreakdownModalProps {
   isOpen: boolean
@@ -85,6 +92,10 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   const [inputText, setInputText] = useState('')
   const [baseWeek, setBaseWeek] = useState<'current' | 'next'>('next')
   const [durationScope, setDurationScope] = useState<'auto' | '1week' | '2weeks' | '1month' | '3months' | '6months'>('auto')
+  const [granularity, setGranularity] = useState<'concise' | 'standard' | 'micro'>('standard')
+  const [imagePreview, setImagePreview] = useState<string | null>(null)
+  const [imageCompressInfo, setImageCompressInfo] = useState<string | null>(null)
+  const [isCompressingImage, setIsCompressingImage] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('personal')
   const [isParsing, setIsParsing] = useState(false)
   const [parsedItems, setParsedItems] = useState<ParsedTaskItem[]>([])
@@ -92,6 +103,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
   const [parseError, setParseError] = useState<string | null>(null)
+  const { backdropProps, isClosing, requestDismiss } = useModalDismiss({ isOpen, onDismiss: onClose, enableEscape: false })
 
   // Keyboard Shortcuts: Esc to close, Cmd/Ctrl+Enter to parse / submit
   useEffect(() => {
@@ -105,7 +117,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
         e.preventDefault()
         if (hasParsed && parsedItems.length > 0 && !isSubmitting) {
           handleBatchSubmit()
-        } else if (!hasParsed && inputText.trim() && !isParsing) {
+        } else if (!hasParsed && (inputText.trim() || imagePreview) && !isParsing) {
           handleParse()
         }
       }
@@ -113,7 +125,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose, hasParsed, parsedItems, inputText, isParsing, isSubmitting])
+  }, [isOpen, onClose, hasParsed, parsedItems, inputText, imagePreview, isParsing, isSubmitting])
 
   // 是否启用 AI 深度解析开关（支持持久化记忆）
   const [enableAI, setEnableAI] = useState(() => {
@@ -134,12 +146,41 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
   if (!isOpen) return null
 
+  const processPlanImage = async (file: File) => {
+    if (!file || !file.type.startsWith('image/')) return
+    setIsCompressingImage(true)
+    setParseError(null)
+    try {
+      const res = await compressImageFile(file, {
+        maxWidth: 1280,
+        maxHeight: 1280,
+        quality: 0.82,
+        mimeType: 'image/jpeg',
+      })
+      setImagePreview(res.dataUrl)
+      setImageCompressInfo(
+        `${formatByteSize(res.originalBytes)} → ${formatByteSize(res.compressedBytes)} (-${res.savedPercent}%)`
+      )
+    } catch (err: any) {
+      setParseError(err?.message || '图片压缩处理失败，请重试')
+    } finally {
+      setIsCompressingImage(false)
+    }
+  }
+
   // 执行智能拆解
   const handleParse = async () => {
     const trimmed = inputText.trim()
-    if (!trimmed) return
+    if (!trimmed && !imagePreview) return
     setIsParsing(true)
     setParseError(null)
+
+    const granularityRule =
+      granularity === 'concise'
+        ? '仅生成主任务，subtasks 保持为空数组 []。'
+        : granularity === 'micro'
+        ? '采用反拖延微步模式：每个任务拆解 3~5 个极具体子步骤，且第一步必须控制在 10~15 分钟内无痛启动。'
+        : '每个任务拆解 2~4 个清晰可落地的 subtasks。'
 
     try {
       // 若开启 AI 且全局设置已配置 Key，则走大模型；若关闭或未配 Key 则走本地离线规则
@@ -149,7 +190,58 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
       let result: ParsedTaskItem[] = []
 
-      if (window.electronAPI?.smartParseTasks) {
+      if (imagePreview) {
+        if (!effectiveKey) {
+          setParseError('识别计划截图需要先在「设置 -> AI 模型」中配置支持视觉的多模态 API Key（如 GPT-4o / Qwen-VL / Gemini）。')
+          return
+        }
+        const cleanUrl = (effectiveBaseUrl || 'https://api.deepseek.com/v1').replace(/\/+$/, '')
+        const resp = await fetch(`${cleanUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${effectiveKey}`,
+          },
+          body: JSON.stringify({
+            model: effectiveModel || 'gpt-4o-mini',
+            messages: [
+              {
+                role: 'system',
+                content: `你是 LifeFlow 的资深多模态日程规划师。请识别图片中的课表、训练计划、甘特图或待办清单，提取为结构化 JSON：
+{"tasks": [{"title": string, "due_date": "YYYY-MM-DD", "priority": "p1"|"p2"|"p3", "estimated_minutes": number, "notes": string, "subtasks": [{"title": string, "estimated_minutes": number}]}]}
+粒度要求：${granularityRule} 只返回严格合法 JSON。`,
+              },
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'text',
+                    text: `起始周=${baseWeek}，跨度=${durationScope}${trimmed ? `\n补充说明：${trimmed}` : ''}`,
+                  },
+                  {
+                    type: 'image_url',
+                    image_url: { url: imagePreview },
+                  },
+                ],
+              },
+            ],
+            temperature: 0.2,
+          }),
+        })
+        if (resp.ok) {
+          const data = await resp.json()
+          const parsed = extractJsonFromAIResponse<{ tasks?: any[] }>(
+            data?.choices?.[0]?.message?.content || '{}'
+          )
+          if (Array.isArray(parsed?.tasks) && parsed.tasks.length > 0) {
+            result = parsed.tasks.map((t: any) => ({
+              ...t,
+              project_id: selectedProjectId,
+              engine: 'ai' as const,
+            }))
+          }
+        }
+      } else if (window.electronAPI?.smartParseTasks && granularity === 'standard') {
         result = await window.electronAPI.smartParseTasks({
           text: trimmed,
           baseWeek,
@@ -159,6 +251,83 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
           baseUrl: effectiveBaseUrl,
           model: effectiveModel,
         })
+      } else {
+        if (effectiveKey) {
+          try {
+            const resp = await fetch(`${effectiveBaseUrl || 'https://api.deepseek.com/v1'}/chat/completions`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${effectiveKey}`,
+              },
+              body: JSON.stringify({
+                model: effectiveModel || 'deepseek-chat',
+                messages: [
+                  {
+                    role: 'system',
+                    content: `你是 LifeFlow 的资深任务规划与时间排期专家。请将用户输入的工作、学习、训练或生活计划文本，精准拆解为可执行的结构化任务清单。
+
+拆解准则：
+1. 识别文本中的日期线索（如“周一/明天/第1周/Day 1”），结合起始基准日期合理推算 YYYY-MM-DD 格式的 due_date。
+2. 每个任务必须包含：简明动词开头的 title、合理的 estimated_minutes（15~120 之间）、准确的 priority（p1 紧急核心 / p2 重要推进 / p3 常规）。
+3. 拆解粒度要求：${granularityRule}
+4. 严禁虚构原文完全无关的事项；若文本本身已是单日清单，保持粒度清晰不过度拆分。
+5. 只返回严格合法的 JSON 对象，不要包含额外解释：
+{"tasks": [{"title": string, "due_date": "YYYY-MM-DD", "priority": "p1"|"p2"|"p3", "estimated_minutes": number, "notes": string, "subtasks": [{"title": string, "estimated_minutes": number}]}]}`,
+                  },
+                  {
+                    role: 'user',
+                    content: `起始周=${baseWeek}，跨度=${durationScope}：\n${trimmed}`,
+                  },
+                ],
+                temperature: 0.2,
+              }),
+            })
+            if (resp.ok) {
+              const data = await resp.json()
+              const raw = data?.choices?.[0]?.message?.content || '{}'
+              const parsed = extractJsonFromAIResponse<{ tasks?: any[] }>(raw)
+              if (Array.isArray(parsed?.tasks) && parsed.tasks.length > 0) {
+                result = parsed.tasks.map((t: any) => ({
+                  ...t,
+                  project_id: selectedProjectId,
+                  engine: 'ai' as const,
+                }))
+              }
+            }
+          } catch (aiErr) {
+            console.warn('Web AI smart parse failed, falling back to local heuristic parser:', aiErr)
+          }
+        }
+        if (!result || result.length === 0) {
+          result = smartLocalTextParser(trimmed, baseWeek, selectedProjectId, durationScope)
+        }
+      }
+
+      // 粒度后处理：确保精简/微步模式在本地兜底引擎下同样生效
+      if (result.length > 0) {
+        if (granularity === 'concise') {
+          result = result.map((r) => ({ ...r, subtasks: [] }))
+        } else if (granularity === 'micro') {
+          result = result.map((r) => {
+            const subs = r.subtasks || []
+            const hasStarter = subs.some((s) => (s.estimated_minutes || 20) <= 15)
+            return {
+              ...r,
+              subtasks: hasStarter
+                ? subs
+                : [
+                    {
+                      id: `micro_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                      title: `破冰启动：梳理「${r.title.slice(0, 12)}」第一步所需资源`,
+                      completed: false,
+                      estimated_minutes: 10,
+                    },
+                    ...subs,
+                  ],
+            }
+          })
+        }
       }
 
       if (!result || result.length === 0) {
@@ -255,29 +424,38 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
       : ''
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm no-drag">
-      <div className="w-full max-w-2xl bg-white dark:bg-[#1E1E1E] border border-black/10 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-900 dark:text-slate-100 flex flex-col max-h-[90vh]">
+    <div
+      {...backdropProps}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md no-drag ${
+        isClosing ? 'animate-apple-fade-out' : 'animate-apple-fade-in'
+      }`}
+    >
+      <div
+        className={`w-full max-w-2xl ytm-modal rounded-3xl overflow-hidden text-slate-900 dark:text-white flex flex-col max-h-[86vh] ${
+          isClosing ? 'animate-apple-spring-out' : 'animate-apple-spring-in'
+        }`}
+      >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-black/5 dark:border-white/10 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-white/[0.02]">
+        <div className="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between shrink-0 bg-black/[0.02] dark:bg-white/[0.02]">
           <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shadow-md shadow-[#07C160]/20">
+            <div className="w-8 h-8 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center text-slate-900 dark:text-white">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center space-x-1.5">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center space-x-1.5">
                 <span>文本智能拆解与排期入表</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#07C160]/15 text-[#07C160] font-mono font-medium">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-emerald-500 dark:text-emerald-400 font-mono font-medium">
                   AI + 规则双引擎
                 </span>
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                 粘贴长篇计划、排期表或健身方案，自动识别星期日期并拆解为可执行待办与子步骤
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-full text-slate-400 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -287,19 +465,19 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
         <div className="p-5 space-y-4 overflow-y-auto flex-1">
           {/* Quick Preset Buttons */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
+            <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-zinc-400 font-medium">
               <span>快速填入示例体验:</span>
               {inputText && (
                 <button
                   type="button"
                   onClick={() => setInputText('')}
-                  className="text-slate-400 hover:text-red-500 transition-colors"
+                  className="text-slate-400 hover:text-rose-500 transition-colors"
                 >
                   清空输入
                 </button>
               )}
             </div>
-            <div className="flex items-center space-x-2 flex-wrap gap-y-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {PRESET_EXAMPLES.map((ex, idx) => {
                 const Icon = ex.icon
                 return (
@@ -310,10 +488,11 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                       setInputText(ex.content)
                       setSelectedProjectId(ex.defaultProject)
                     }}
-                    className="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 hover:bg-[#07C160]/10 hover:text-[#07C160] text-slate-600 dark:text-slate-300 text-xs font-medium border border-slate-200 dark:border-slate-800 transition-all cursor-pointer"
+                    className="ytm-chip flex items-center justify-center space-x-1.5 px-2.5 py-1.5 text-xs font-medium transition-all cursor-pointer min-w-0"
+                    title={ex.name}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{ex.name}</span>
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{ex.name}</span>
                   </button>
                 )
               })}
@@ -323,31 +502,30 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
           {/* Driver Engine Status & AI Toggle */}
           <div className="flex items-center justify-between px-1 text-xs">
             <div className="flex items-center space-x-2">
-              <span className="text-slate-400 font-medium">驱动模式:</span>
+              <span className="text-slate-400 dark:text-zinc-400 font-medium">驱动模式:</span>
               {enableAI ? (
                 globalApiKey.trim() ? (
                   <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium border border-emerald-500/20">
-                    <Bot className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
+                    <Bot className="w-3.5 h-3.5 text-emerald-400" />
                     <span>AI 大模型深度语义解析 ({globalModel})</span>
                   </span>
                 ) : (
                   <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-medium border border-amber-500/20">
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
                     <span>已启用 AI，但全局未配 Key (自动降级为本地规则)</span>
                   </span>
                 )
               ) : (
-                <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium border border-blue-500/20">
-                  <Zap className="w-3.5 h-3.5 text-blue-500" />
+                <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400 font-medium border border-sky-500/20">
+                  <Zap className="w-3.5 h-3.5 text-sky-400" />
                   <span>本地启发式规则引擎 (离线·免Key·极速)</span>
                 </span>
               )}
             </div>
 
             <div className="flex items-center space-x-3">
-              {/* 开关：是否启用 AI */}
               <label className="flex items-center space-x-1.5 cursor-pointer select-none">
-                <span className="text-slate-600 dark:text-slate-300 font-medium text-xs">
+                <span className="text-slate-600 dark:text-zinc-300 font-medium text-xs">
                   启用 AI 转化
                 </span>
                 <button
@@ -356,7 +534,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                   aria-checked={enableAI}
                   onClick={toggleEnableAI}
                   className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    enableAI ? 'bg-[#07C160]' : 'bg-slate-300 dark:bg-slate-700'
+                    enableAI ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-white/20'
                   }`}
                 >
                   <span
@@ -369,18 +547,85 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
             </div>
           </div>
 
-          {/* Text Input Area */}
-          <div className="relative">
-            <textarea
-              rows={hasParsed ? 3 : 6}
-              value={inputText}
-              onChange={(e) => {
-                setInputText(e.target.value)
-                if (parseError) setParseError(null)
-              }}
-              placeholder="在此粘贴包含多天排期、周度计划、训练安排或待办清单的文本...&#10;系统将自动提取每天主题、安排具体日期、预估用时并智能拆解子任务动作！"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#07C160] focus:ring-2 focus:ring-[#07C160]/20 transition-all font-sans leading-relaxed"
-            />
+          {/* Text + Multimodal Screenshot Input Area */}
+          <div className="space-y-2">
+            <div className="relative">
+              <textarea
+                rows={hasParsed ? 3 : 5}
+                value={inputText}
+                onChange={(e) => {
+                  setInputText(e.target.value)
+                  if (parseError) setParseError(null)
+                }}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items
+                  if (!items) return
+                  for (let i = 0; i < items.length; i++) {
+                    if (items[i].type.startsWith('image/')) {
+                      const file = items[i].getAsFile()
+                      if (file) {
+                        e.preventDefault()
+                        processPlanImage(file)
+                      }
+                      break
+                    }
+                  }
+                }}
+                placeholder="在此粘贴包含多天排期、周度计划、训练安排或待办清单的文本（也支持直接 ⌘V 粘贴课表/计划截图）...&#10;系统将自动提取每天主题、安排具体日期、预估用时并智能拆解子任务动作！"
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-slate-900 dark:focus:border-white/40 transition-all font-sans leading-relaxed"
+              />
+
+              <label
+                className="absolute right-2.5 bottom-2.5 px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.09] hover:bg-black/[0.10] dark:hover:bg-white/[0.16] text-[11px] font-medium text-slate-600 dark:text-zinc-300 flex items-center space-x-1 cursor-pointer transition-colors"
+                title="上传计划表/课表截图（自动压缩）"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+                <span>{isCompressingImage ? '压缩中...' : '上传截图'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    e.target.value = ''
+                    if (f) processPlanImage(f)
+                  }}
+                />
+              </label>
+            </div>
+
+            {imagePreview && (
+              <div className="p-2.5 rounded-2xl ytm-surface flex items-center justify-between gap-3">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <img
+                    src={imagePreview}
+                    alt="计划截图预览"
+                    className="w-12 h-12 rounded-xl object-cover border border-black/10 dark:border-white/15 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-zinc-200 truncate">
+                      已附加计划截图（多模态识别）
+                    </div>
+                    {imageCompressInfo && (
+                      <div className="text-[10px] font-mono text-emerald-500">
+                        已自动压缩: {imageCompressInfo}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImagePreview(null)
+                    setImageCompressInfo(null)
+                  }}
+                  className="p-1.5 rounded-full hover:bg-rose-500/15 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0"
+                  title="移除截图"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Parse Error Notification Banner */}
@@ -398,85 +643,92 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
               <button
                 type="button"
                 onClick={() => setParseError(null)}
-                className="p-1 rounded-md text-rose-400 hover:text-rose-700 dark:hover:text-rose-200 hover:bg-rose-500/10 shrink-0"
+                className="p-1 rounded-full text-rose-400 hover:text-rose-700 dark:hover:text-rose-200 hover:bg-rose-500/10 shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
 
-          {/* Parse Options Bar */}
-          <div className="flex items-center justify-between flex-wrap gap-2 pt-1 border-t border-black/5 dark:border-white/5">
-            <div className="flex items-center space-x-3 text-xs">
-              {/* Project selector */}
-              <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
-                <Folder className="w-3.5 h-3.5" />
-                <span>归属:</span>
-                <select
-                  value={selectedProjectId}
-                  onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-[#07C160]"
-                >
-                  {(projects || []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+          {/* Parse Options Grid (Aligned Columns, Zero Orphan Wrapping) */}
+          <div className="pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            {/* Project selector */}
+            <div className="space-y-1 min-w-0">
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium flex items-center space-x-1">
+                <Folder className="w-3 h-3" />
+                <span>归属项目</span>
               </div>
-
-              {/* Target week selector */}
-              <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>排期基准:</span>
-                <select
-                  value={baseWeek}
-                  onChange={(e) => setBaseWeek(e.target.value as 'current' | 'next')}
-                  className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-[#07C160]"
-                >
-                  <option value="next">下周起排</option>
-                  <option value="current">本周起排</option>
-                </select>
-              </div>
-
-              {/* Duration scope selector */}
-              <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
-                <Clock className="w-3.5 h-3.5" />
-                <span>周期跨度:</span>
-                <select
-                  value={durationScope}
-                  onChange={(e) => setDurationScope(e.target.value as any)}
-                  className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs focus:outline-none focus:border-[#07C160]"
-                >
-                  <option value="auto">✨ 智能识别 (根据文本自动识别3个月等)</option>
-                  <option value="1week">单周计划 (7天)</option>
-                  <option value="2weeks">双周冲刺 (2周)</option>
-                  <option value="1month">月度进阶 (4周/1个月)</option>
-                  <option value="3months">季度规划 (12周/3个月)</option>
-                  <option value="6months">半年进阶 (24周/6个月)</option>
-                </select>
-              </div>
+              <CustomSelect
+                size="sm"
+                className="w-full"
+                value={selectedProjectId}
+                onChange={(v) => setSelectedProjectId(String(v))}
+                options={(projects || []).map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  color: p.color,
+                }))}
+              />
             </div>
 
-            <button
-              type="button"
-              onClick={handleParse}
-              disabled={isParsing || !inputText.trim()}
-              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-xs font-semibold shadow-md shadow-emerald-500/20 flex items-center space-x-1.5 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer active:scale-95"
-            >
-              {isParsing ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>正在深度解析排期...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{hasParsed ? '重新解析拆解' : '🚀 开始智能拆解'}</span>
-                  <span className="text-[10px] opacity-75 font-mono ml-0.5">(⌘↵)</span>
-                </>
-              )}
-            </button>
+            {/* Target week selector */}
+            <div className="space-y-1 min-w-0">
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium flex items-center space-x-1">
+                <Calendar className="w-3 h-3" />
+                <span>排期基准</span>
+              </div>
+              <CustomSelect
+                size="sm"
+                className="w-full"
+                value={baseWeek}
+                onChange={(v) => setBaseWeek(v as 'current' | 'next')}
+                options={[
+                  { value: 'next', label: '下周起排' },
+                  { value: 'current', label: '本周起排' },
+                ]}
+              />
+            </div>
+
+            {/* Duration scope selector */}
+            <div className="space-y-1 min-w-0">
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium flex items-center space-x-1">
+                <Clock className="w-3 h-3" />
+                <span>周期跨度</span>
+              </div>
+              <CustomSelect
+                size="sm"
+                className="w-full"
+                value={durationScope}
+                onChange={(v) => setDurationScope(v as any)}
+                options={[
+                  { value: 'auto', label: '智能识别' },
+                  { value: '1week', label: '单周 (7天)' },
+                  { value: '2weeks', label: '双周冲刺' },
+                  { value: '1month', label: '月度 (4周)' },
+                  { value: '3months', label: '季度 (12周)' },
+                  { value: '6months', label: '半年 (24周)' },
+                ]}
+              />
+            </div>
+
+            {/* Granularity selector */}
+            <div className="space-y-1 min-w-0">
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium flex items-center space-x-1">
+                <Sliders className="w-3 h-3" />
+                <span>拆解粒度</span>
+              </div>
+              <CustomSelect
+                size="sm"
+                className="w-full"
+                value={granularity}
+                onChange={(v) => setGranularity(v as 'concise' | 'standard' | 'micro')}
+                options={[
+                  { value: 'concise', label: '精简（仅主任务）' },
+                  { value: 'standard', label: '标准（主+子步骤）' },
+                  { value: 'micro', label: '微步破冰（10m起步）' },
+                ]}
+              />
+            </div>
           </div>
 
           {/* Parsed Tasks List Preview */}
@@ -484,10 +736,10 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center space-x-2">
-                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                     拆解预览 (勾选需入表的项目)
                   </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 font-medium">
                     共 {parsedItems.length} 项主任务{dateRangeStr ? ` · 跨度: ${dateRangeStr}` : ''} · {totalSubtasksCount} 个子步骤 · 预计总投入 {formatDuration(totalEstimatedMinutes, true)}
                   </span>
                 </div>
@@ -501,7 +753,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                         prev.map((item) => ({ ...item, selected: !allSelected }))
                       )
                     }}
-                    className="text-[#07C160] hover:underline font-medium text-[11px]"
+                    className="text-slate-600 dark:text-zinc-300 hover:underline font-medium text-[11px]"
                   >
                     {parsedItems.every((i) => i.selected !== false) ? '取消全选' : '全选'}
                   </button>
@@ -515,10 +767,10 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                   return (
                     <div
                       key={item.id || idx}
-                      className={`p-3.5 rounded-xl border transition-all ${
+                      className={`p-3.5 rounded-2xl border transition-all ${
                         item.selected !== false
-                          ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-xs'
-                          : 'bg-slate-50 dark:bg-slate-950/40 border-slate-200/50 dark:border-slate-800/40 opacity-60'
+                          ? 'ytm-surface'
+                          : 'bg-black/[0.015] dark:bg-white/[0.02] border-black/[0.04] dark:border-white/[0.05] opacity-60'
                       }`}
                     >
                       {/* Top Row: Checkbox, Date, Title, Minutes */}
@@ -532,29 +784,29 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                               prev.map((it, i) => (i === idx ? { ...it, selected: checked } : it))
                             )
                           }}
-                          className="w-4 h-4 rounded text-[#07C160] focus:ring-[#07C160] border-slate-300 dark:border-slate-700 cursor-pointer"
+                          className="w-4 h-4 rounded accent-emerald-500 border-slate-300 dark:border-white/20 cursor-pointer"
                         />
 
                         {/* Date badge */}
-                        <div className="flex items-center space-x-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-mono font-medium shrink-0">
-                          <Calendar className="w-3 h-3 text-[#07C160]" />
+                        <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-mono font-medium shrink-0">
+                          <Calendar className="w-3 h-3" />
                           <span>{item.due_date}</span>
                         </div>
 
                         {/* Engine tag */}
                         {item.engine === 'ai' ? (
-                          <div className="flex items-center space-x-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-medium shrink-0">
-                            <Bot className="w-3 h-3 text-emerald-500" />
+                          <div className="flex items-center space-x-0.5 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 text-[10px] font-mono font-medium shrink-0">
+                            <Bot className="w-3 h-3" />
                             <span>AI拆解</span>
                           </div>
                         ) : (
-                          <div className="flex items-center space-x-0.5 px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[10px] font-mono font-medium shrink-0">
-                            <Zap className="w-3 h-3 text-blue-500" />
+                          <div className="flex items-center space-x-0.5 px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-500 dark:text-sky-400 text-[10px] font-mono font-medium shrink-0">
+                            <Zap className="w-3 h-3" />
                             <span>规则拆解</span>
                           </div>
                         )}
 
-                        {/* Title Input (Editable) */}
+                        {/* Title Input */}
                         <input
                           type="text"
                           value={item.title}
@@ -564,12 +816,12 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                               prev.map((it, i) => (i === idx ? { ...it, title: val } : it))
                             )
                           }}
-                          className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 focus:bg-slate-100 dark:focus:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none transition-colors"
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06] focus:bg-black/[0.04] dark:focus:bg-white/[0.06] text-xs font-semibold text-slate-800 dark:text-white focus:outline-none transition-colors"
                         />
 
                         {/* Estimated Minutes */}
-                        <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400 font-mono text-[11px] shrink-0">
-                          <Clock className="w-3 h-3 text-amber-500" />
+                        <div className="flex items-center space-x-1 text-slate-500 dark:text-zinc-400 font-mono text-[11px] shrink-0">
+                          <Clock className="w-3 h-3 text-amber-400" />
                           <span>{item.estimated_minutes}m</span>
                         </div>
 
@@ -578,7 +830,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setExpandedIndex(isExpanded ? null : idx)}
-                            className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                            className="p-1 rounded-full hover:bg-black/[0.05] dark:hover:bg-white/[0.08] text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors"
                             title="展开/折叠子任务明细"
                           >
                             {isExpanded ? (
@@ -592,24 +844,24 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
                       {/* Subtasks Accordion Content */}
                       {isExpanded && item.subtasks && item.subtasks.length > 0 && (
-                        <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5 pl-6">
-                          <div className="text-[10px] text-slate-400 font-medium flex items-center justify-between">
+                        <div className="mt-2.5 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06] space-y-1.5 pl-6">
+                          <div className="text-[10px] text-slate-400 dark:text-zinc-400 font-medium flex items-center justify-between">
                             <span>子任务拆解步骤 ({item.subtasks.length} 项):</span>
-                            {item.notes && <span className="text-slate-400 truncate max-w-[280px]">说明: {item.notes}</span>}
+                            {item.notes && <span className="text-slate-400 dark:text-zinc-500 truncate max-w-[280px]">说明: {item.notes}</span>}
                           </div>
                           <div className="space-y-1">
                             {item.subtasks.map((st, sIdx) => (
                               <div
                                 key={sIdx}
-                                className="flex items-center justify-between text-xs py-1 px-2 rounded-md bg-slate-50 dark:bg-slate-950/60 border border-slate-200/50 dark:border-slate-800/50"
+                                className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.03] border border-black/[0.05] dark:border-white/[0.06]"
                               >
                                 <div className="flex items-center space-x-1.5 min-w-0">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#07C160]" />
-                                  <span className="truncate text-slate-700 dark:text-slate-300 font-medium">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                  <span className="truncate text-slate-700 dark:text-zinc-300 font-medium">
                                     {st.title}
                                   </span>
                                 </div>
-                                <span className="text-[10px] text-slate-400 font-mono shrink-0 ml-2">
+                                <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono shrink-0 ml-2">
                                   {st.estimated_minutes || 15} 分钟
                                 </span>
                               </div>
@@ -626,11 +878,11 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-3.5 border-t border-black/5 dark:border-white/10 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-white/[0.02]">
-          <div className="text-xs text-slate-400">
+        <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between shrink-0 bg-black/[0.02] dark:bg-white/[0.02]">
+          <div className="text-xs text-slate-400 dark:text-zinc-400">
             {hasParsed ? (
               <span>
-                已勾选 <strong className="text-[#07C160] font-semibold">{selectedCount}</strong> / {parsedItems.length} 项任务即将存入系统
+                已勾选 <strong className="text-emerald-400 font-semibold">{selectedCount}</strong> / {parsedItems.length} 项任务即将存入系统
               </span>
             ) : (
               <span>点击「开始智能拆解」预览任务明细与排期</span>
@@ -641,9 +893,31 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              className="ytm-pill-btn px-4 py-2 text-xs transition-colors cursor-pointer"
             >
               取消
+            </button>
+
+            <button
+              type="button"
+              onClick={handleParse}
+              disabled={isParsing || (!inputText.trim() && !imagePreview)}
+              className={`${
+                hasParsed ? 'ytm-pill-btn px-4 py-2 font-semibold' : 'ytm-cta-primary px-5 py-2'
+              } text-xs flex items-center space-x-1.5 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer`}
+            >
+              {isParsing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>正在解析...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{hasParsed ? '重新拆解' : '开始智能拆解'}</span>
+                  {!hasParsed && <span className="text-[10px] opacity-70 font-mono ml-0.5">(⌘↵)</span>}
+                </>
+              )}
             </button>
 
             {hasParsed && (
@@ -651,7 +925,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                 type="button"
                 onClick={handleBatchSubmit}
                 disabled={isSubmitting || selectedCount === 0}
-                className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white shadow-lg shadow-[#07C160]/25 flex items-center space-x-1.5 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
+                className="ytm-cta-primary px-5 py-2 text-xs flex items-center space-x-1.5 disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
               >
                 {isSubmitting ? (
                   <>
@@ -662,7 +936,7 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
                   <>
                     <Check className="w-4 h-4 stroke-[2.5]" />
                     <span>一键批量生成 ({selectedCount} 项)</span>
-                    <span className="text-[10px] opacity-75 font-mono ml-0.5">(⌘↵)</span>
+                    <span className="text-[10px] opacity-70 font-mono ml-0.5">(⌘↵)</span>
                   </>
                 )}
               </button>

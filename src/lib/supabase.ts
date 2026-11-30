@@ -575,7 +575,10 @@ export async function cloudAddTask(task: Task): Promise<void> {
 
     if (schemaStatus.hasReadingMeta !== false && task.task_type) {
       payload.task_type = task.task_type
-      payload.reading_meta = sanitizeReadingMeta(task.reading_meta)
+      payload.reading_meta =
+        task.task_type === 'running'
+          ? (task.running_meta || null)
+          : sanitizeReadingMeta(task.reading_meta)
     }
 
     const { error } = await client.from('tasks').upsert(payload, { onConflict: 'id' })
@@ -610,10 +613,16 @@ export async function cloudUpdateTask(id: string, updates: Partial<Task>): Promi
         ...updates,
         updated_at: updates.updated_at || new Date().toISOString(),
       }
+      if (payload.running_meta !== undefined) {
+        if (schemaStatus.hasReadingMeta !== false) {
+          payload.reading_meta = payload.running_meta
+        }
+        delete payload.running_meta
+      }
       if (schemaStatus.hasReadingMeta === false) {
         delete payload.task_type
         delete payload.reading_meta
-      } else if (payload.reading_meta) {
+      } else if (payload.reading_meta && payload.task_type !== 'running') {
         payload.reading_meta = sanitizeReadingMeta(payload.reading_meta)
       }
 
@@ -694,7 +703,10 @@ export async function cloudBatchAddTasks(tasks: Task[], chunkSize = 50): Promise
       }
       if (schemaStatus.hasReadingMeta !== false && t.task_type) {
         p.task_type = t.task_type
-        p.reading_meta = sanitizeReadingMeta(t.reading_meta)
+        p.reading_meta =
+          t.task_type === 'running'
+            ? (t.running_meta || null)
+            : sanitizeReadingMeta(t.reading_meta)
       }
       return p
     })
@@ -1091,7 +1103,8 @@ export async function cloudPullTasksDelta(lastSyncTimestamp?: string): Promise<{
       if (row.is_deleted) {
         deletedTaskIds.push(row.id)
       } else {
-        const cleanMeta = sanitizeReadingMeta(row.reading_meta)
+        const isRunning = row.task_type === 'running'
+        const cleanMeta = isRunning ? undefined : sanitizeReadingMeta(row.reading_meta)
         upsertedTasks.push({
           id: row.id,
           title: row.title,
@@ -1110,6 +1123,7 @@ export async function cloudPullTasksDelta(lastSyncTimestamp?: string): Promise<{
           subtasks: row.subtasks || [],
           task_type: row.task_type || 'normal',
           reading_meta: cleanMeta,
+          running_meta: isRunning ? row.reading_meta : undefined,
         })
       }
     })
@@ -1279,7 +1293,10 @@ export async function syncTasksWithCloud(localTasks: Task[]): Promise<{ mergedTa
     }
     if (includeReading) {
       base.task_type = t.task_type || 'normal'
-      base.reading_meta = sanitizeReadingMeta(t.reading_meta)
+      base.reading_meta =
+        t.task_type === 'running'
+          ? (t.running_meta || null)
+          : sanitizeReadingMeta(t.reading_meta)
     }
     return base
   }
@@ -1324,6 +1341,8 @@ export async function syncTasksWithCloud(localTasks: Task[]): Promise<{ mergedTa
   if (cloudTasks) {
     cloudTasks.forEach((ct: any) => {
       const existing = taskMap.get(ct.id)
+      const resolvedType = ct.task_type || existing?.task_type || 'normal'
+      const isRunning = resolvedType === 'running'
       taskMap.set(ct.id, {
         id: ct.id,
         title: ct.title,
@@ -1337,8 +1356,9 @@ export async function syncTasksWithCloud(localTasks: Task[]): Promise<{ mergedTa
         status: ct.status,
         created_at: ct.created_at,
         completed_at: ct.completed_at || undefined,
-        task_type: ct.task_type || existing?.task_type || 'normal',
-        reading_meta: ct.reading_meta || existing?.reading_meta || undefined,
+        task_type: resolvedType,
+        reading_meta: isRunning ? undefined : (ct.reading_meta || existing?.reading_meta || undefined),
+        running_meta: isRunning ? (ct.reading_meta || existing?.running_meta || undefined) : undefined,
       })
     })
   }

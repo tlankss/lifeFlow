@@ -25,8 +25,107 @@ export interface Task {
   completed_at?: string
   output_notes?: string
   subtasks?: SubTask[]
-  task_type?: 'normal' | 'reading'
+  task_type?: 'normal' | 'reading' | 'running' | 'invest' | (string & {})
   reading_meta?: ReadingTaskMeta
+  running_meta?: RunningTaskMeta
+  invest_meta?: InvestTaskMeta
+  domain_meta?: Record<string, unknown>
+  domain_version?: number
+}
+
+export type ModuleId = 'reading' | 'running' | 'invest' | 'analytics' | (string & {})
+
+export type InvestMarketCategory =
+  | 'crypto'
+  | 'a_share'
+  | 'us_hk_stock'
+  | 'fund'
+  | 'futures_fx'
+  | 'other'
+
+export type InvestCurrency = 'CNY' | 'USD' | 'HKD'
+
+export type InvestEmotion = 'calm' | 'anxious' | 'greedy' | 'fomo' | 'tilt'
+
+export interface InvestTaskMeta {
+  record_id?: string
+  market?: InvestMarketCategory
+  custom_market?: string
+  pnl?: number
+  currency?: InvestCurrency
+  followed_plan?: boolean
+  emotion?: InvestEmotion
+}
+
+export interface InvestRecord {
+  id: string
+  date: string // YYYY-MM-DD
+  pnl: number // 负数为亏损，正数为盈利
+  currency: InvestCurrency
+  market: InvestMarketCategory
+  custom_market?: string
+  account_name?: string
+  capital_base?: number
+  emotion: InvestEmotion
+  discipline_score: 1 | 2 | 3 | 4 | 5
+  followed_plan: boolean
+  tags: string[]
+  notes?: string
+  source?: 'manual' | 'auto'
+  exchange?: CryptoExchangeId
+  needs_review?: boolean
+  created_at: string
+  updated_at?: string
+  is_deleted?: boolean
+}
+
+export type CryptoExchangeId = 'binance' | 'okx' | 'bybit'
+
+export interface CryptoApiAccountPublic {
+  id: string
+  exchange: CryptoExchangeId
+  label: string
+  apiKeyMasked: string
+  enabled: boolean
+  lastSyncedAt?: string
+  lastEquityUsd?: number
+  lastError?: string
+}
+
+export interface InvestRiskConfig {
+  daily_loss_limit: number // 单日最大亏损红线（正数，如 1000 代表 -1000）
+  consecutive_loss_limit: number // 连亏警戒天数
+  monthly_loss_budget: number // 月度最大回撤预算（正数）
+  default_currency: InvestCurrency
+  desktop_notify?: boolean // 触发红线发送系统桌面通知
+  auto_cooldown_task?: boolean // 触发红线自动生成今日冷静期任务
+  auto_sync_crypto?: boolean // 启动/定时自动同步币圈账户
+}
+
+export interface RunningTaskMeta {
+  run_type: 'easy' | 'interval' | 'tempo' | 'long' | 'recovery'
+  target_distance_km: number
+  actual_distance_km?: number
+  target_pace?: string
+  actual_pace?: string
+  actual_duration_minutes?: number
+  heart_rate_avg?: number
+  calories?: number
+  feeling?: 'great' | 'good' | 'normal' | 'tired'
+  plan_id?: string
+  plan_title?: string
+  week_index?: number
+}
+
+export interface RunningPlan {
+  id: string
+  title: string
+  goal_type: '5k' | '10k' | 'half_marathon' | 'fat_burn' | 'custom'
+  weekly_target_km: number
+  start_date: string
+  target_end_date: string
+  status: 'active' | 'completed' | 'paused'
+  created_at: string
 }
 
 export interface ReadingTaskMeta {
@@ -158,7 +257,17 @@ export interface UserStats {
   badges: UserBadge[]
 }
 
-export type ViewMode = 'today' | 'inbox' | 'upcoming' | 'completed' | 'project' | 'analytics' | 'reading'
+export type ViewMode =
+  | 'today'
+  | 'inbox'
+  | 'upcoming'
+  | 'completed'
+  | 'project'
+  | 'analytics'
+  | 'reading'
+  | 'running'
+  | 'invest'
+  | (string & {})
 export type LayoutMode = 'list' | 'kanban' | 'matrix' | 'calendar'
 
 declare global {
@@ -167,6 +276,7 @@ declare global {
       getTasks: () => Promise<Task[]>
       addTask: (task: Partial<Task>) => Promise<Task>
       addTasks?: (tasks: Partial<Task>[]) => Promise<Task[]>
+      replaceTasks?: (tasks: Task[]) => Promise<Task[]>
       updateTask: (id: string, updates: Partial<Task>) => Promise<Task | null>
       deleteTask: (id: string) => Promise<boolean>
       getProjects: () => Promise<Project[]>
@@ -196,11 +306,31 @@ declare global {
       }) => Promise<ParsedTaskItem[]>
       testAIConnection?: (params: { apiKey: string; baseUrl?: string; model?: string }) => Promise<{ success: boolean; latency?: number; error?: string }>
       updateTrayTitle: (title: string) => void
+      selectSyncFolder?: () => Promise<string | null>
+      readLocalSyncSnapshot?: (folderPath: string) => Promise<{ exists: boolean; content: string | null; filePath?: string }>
+      writeLocalSyncSnapshot?: (params: { folderPath: string; content: string }) => Promise<{ success: boolean; filePath: string }>
       openDevTools?: () => Promise<void>
       onToggleCommandPalette?: (callback: () => void) => () => void
       getAuthData?: () => Promise<{ supabaseUrl?: string; supabaseKey?: string; supabaseSession?: any; lastSavedAt?: string }>
       saveAuthData?: (authData: { supabaseUrl?: string; supabaseKey?: string; supabaseSession?: any }) => Promise<boolean>
       clearAuthData?: () => Promise<boolean>
+      getCryptoAccounts?: () => Promise<CryptoApiAccountPublic[]>
+      saveCryptoAccount?: (params: {
+        id?: string
+        exchange: CryptoExchangeId
+        label: string
+        apiKey: string
+        apiSecret: string
+        passphrase?: string
+      }) => Promise<{ success: boolean; account?: CryptoApiAccountPublic; error?: string }>
+      deleteCryptoAccount?: (id: string) => Promise<boolean>
+      syncCryptoAccount?: (id: string) => Promise<{
+        success: boolean
+        equityUsd?: number
+        account?: CryptoApiAccountPublic
+        error?: string
+      }>
+      notifyInvestRisk?: (params: { title: string; body: string }) => Promise<boolean>
     }
   }
 }

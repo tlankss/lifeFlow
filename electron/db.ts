@@ -238,6 +238,12 @@ class StorageDB {
     return newTasks
   }
 
+  public replaceTasks(tasks: Task[]): Task[] {
+    this.data.tasks = Array.isArray(tasks) ? tasks : []
+    this.saveData(this.data)
+    return this.data.tasks
+  }
+
   public updateTask(id: string, updates: Partial<Task>): Task | null {
     const idx = this.data.tasks.findIndex((t) => t.id === id)
     if (idx !== -1) {

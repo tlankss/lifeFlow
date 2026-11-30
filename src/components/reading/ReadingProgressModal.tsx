@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { X, Check, Bookmark, BookOpen } from 'lucide-react'
 import { Task } from '../../types'
+import { useModalDismiss } from '../../hooks/useModalDismiss'
 
 interface ReadingProgressModalProps {
   isOpen: boolean
@@ -18,6 +19,7 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
   const meta = task?.reading_meta
   const [actualPage, setActualPage] = useState<number>(meta?.end_page || meta?.start_page || 1)
   const [noteContent, setNoteContent] = useState<string>(task?.output_notes || '')
+  const { backdropProps } = useModalDismiss({ isOpen, onDismiss: onClose })
 
   React.useEffect(() => {
     if (task && isOpen) {
@@ -34,17 +36,20 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md no-drag">
-      <div className="w-full max-w-md bg-white dark:bg-[#1E1E1E] border border-black/10 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col text-slate-900 dark:text-slate-100">
+    <div
+      {...backdropProps}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md no-drag animate-apple-fade-in"
+    >
+      <div className="w-full max-w-md ytm-modal rounded-3xl overflow-hidden flex flex-col text-slate-900 dark:text-white animate-apple-spring-in">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent border-b border-black/5 dark:border-white/10 flex items-center justify-between">
+        <div className="px-5 py-4 bg-black/[0.02] dark:bg-white/[0.02] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center space-x-2">
-            <BookOpen className="w-4 h-4 text-[#07C160]" />
+            <BookOpen className="w-4 h-4 text-emerald-400" />
             <h3 className="text-xs font-semibold">记录阅读进度与心得</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            className="p-1.5 rounded-full text-slate-400 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -53,36 +58,36 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
         {/* Body */}
         <div className="p-5 space-y-4">
           <div>
-            <span className="text-[11px] text-slate-400 font-medium">当前阅读任务</span>
-            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
+            <span className="text-[11px] text-slate-400 dark:text-zinc-400 font-medium">当前阅读任务</span>
+            <p className="text-xs font-semibold text-slate-900 dark:text-white mt-0.5">
               《{meta.book_title}》{meta.chapter_title}
             </p>
-            <p className="text-[11px] text-[#07C160] mt-0.5">
+            <p className="text-[11px] text-emerald-400 mt-0.5">
               目标范围: P{meta.start_page} ~ P{meta.end_page}
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
               今天实际读到了第几页？
             </label>
             <div className="flex items-center space-x-2">
-              <span className="text-xs text-slate-400 font-mono">第</span>
+              <span className="text-xs text-slate-400 dark:text-zinc-400 font-mono">第</span>
               <input
                 type="number"
                 min={meta.start_page}
                 value={actualPage}
                 onChange={(e) => setActualPage(parseInt(e.target.value) || meta.start_page)}
-                className="w-24 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold focus:outline-none focus:border-[#07C160]"
+                className="w-24 px-3 py-1.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:border-slate-900 dark:focus:border-white/40"
               />
-              <span className="text-xs text-slate-400 font-mono">页</span>
+              <span className="text-xs text-slate-400 dark:text-zinc-400 font-mono">页</span>
               {actualPage > meta.end_page && (
-                <span className="text-[10px] text-emerald-500 font-medium bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                  超额完成 +{actualPage - meta.end_page} 页 🎉
+                <span className="text-[10px] text-emerald-400 font-medium bg-emerald-500/10 px-2.5 py-0.5 rounded-full">
+                  超额完成 +{actualPage - meta.end_page} 页
                 </span>
               )}
               {actualPage < meta.end_page && (
-                <span className="text-[10px] text-amber-500 font-medium bg-amber-500/10 px-2 py-0.5 rounded-full">
+                <span className="text-[10px] text-amber-400 font-medium bg-amber-500/10 px-2.5 py-0.5 rounded-full">
                   差 {meta.end_page - actualPage} 页，将自动顺延
                 </span>
               )}
@@ -91,7 +96,7 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 金句摘录 / 读书笔记 (支持 AI 总结)
               </label>
               {noteContent.trim() && (
@@ -122,9 +127,9 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
                       console.warn('AI polish error:', e)
                     }
                   }}
-                  className="text-[10px] text-purple-600 dark:text-purple-400 hover:underline flex items-center space-x-1"
+                  className="text-[10px] text-purple-400 hover:underline flex items-center space-x-1"
                 >
-                  <span>✨ AI 润色提炼</span>
+                  <span>AI 润色提炼</span>
                 </button>
               )}
             </div>
@@ -133,7 +138,7 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
               placeholder="记录今天触动你的一句话、核心思考或实践灵感..."
               value={noteContent}
               onChange={(e) => setNoteContent(e.target.value)}
-              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#07C160] resize-y"
+              className="w-full p-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-slate-900 dark:focus:border-white/40 resize-y"
             />
           </div>
 
@@ -141,13 +146,13 @@ export const ReadingProgressModal: React.FC<ReadingProgressModalProps> = ({
           <div className="pt-2 flex items-center justify-end space-x-2">
             <button
               onClick={onClose}
-              className="px-3 py-1.5 rounded-xl text-xs text-slate-500 hover:bg-black/5 dark:hover:bg-white/5"
+              className="ytm-pill-btn px-4 py-1.5 text-xs"
             >
               取消
             </button>
             <button
               onClick={handleConfirm}
-              className="px-4 py-2 rounded-xl bg-[#07C160] hover:bg-[#06AD56] text-xs font-semibold text-white shadow-md shadow-[#07C160]/20 flex items-center space-x-1.5"
+              className="ytm-cta-primary px-4 py-2 text-xs flex items-center space-x-1.5"
             >
               <Check className="w-3.5 h-3.5" />
               <span>保存并标记完成</span>

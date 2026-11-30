@@ -1,41 +1,16 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import {
   X,
   BookOpen,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   ChevronDown,
   ChevronsLeft,
   ChevronsRight,
-  ScrollText,
-  PanelLeft,
-  List,
-  Maximize2,
-  Minimize2,
   Clock,
-  Sparkles,
-  Sun,
-  Moon,
   Upload,
-  Check,
-  RotateCcw,
-  Sliders,
-  FileText,
   Loader2,
-  ZoomIn,
-  ZoomOut,
   Bookmark,
   Cloud,
-  CheckCircle2,
-  Play,
-  Pause,
-  Search,
-  Palette,
-  Type,
-  Gauge,
-  Zap,
-  Filter,
 } from 'lucide-react'
 import { Book, BookChapter, ReadingPlan } from '../../types'
 import { getBookBinary, saveBookBinary } from '../../lib/bookStorage'
@@ -43,6 +18,23 @@ import { uploadBookFileToStorage, downloadBookFileFromStorage } from '../../lib/
 import { correctBookTOCWithAI } from '../../lib/readingAI'
 import * as pdfjsLib from 'pdfjs-dist'
 import JSZip from 'jszip'
+import {
+  EpubChapter,
+  HighlightColor,
+  ReaderDrawerTab,
+  ReaderFontFamily,
+  ReaderHighlight,
+  ReaderLayoutColumn,
+  ReaderTheme,
+} from './reader/types'
+import { HIGHLIGHT_COLORS, THEME_STYLES } from './reader/themes'
+import { useReaderAnnotations } from './reader/useReaderStorage'
+import { applyHighlightsToHtml } from './reader/highlightRenderer'
+import { ReaderFloatingDock } from './reader/ReaderFloatingDock'
+import { ReaderSelectionPopover } from './reader/ReaderSelectionPopover'
+import { ReaderHighlightInspector } from './reader/ReaderHighlightInspector'
+import { ReaderSidebarDrawer } from './reader/ReaderSidebarDrawer'
+import { ReaderSettingsPopover } from './reader/ReaderSettingsPopover'
 
 interface BookReaderModalProps {
   isOpen: boolean
@@ -51,76 +43,6 @@ interface BookReaderModalProps {
   associatedPlan?: ReadingPlan | null
   onUpdateProgress?: (bookId: string, completedPages: number, elapsedMinutes: number) => void
   onUpdateBook?: (book: Book) => void
-}
-
-type ReaderTheme = 'white' | 'sepia' | 'mint' | 'gray' | 'dark' | 'navy'
-
-const THEME_STYLES: Record<
-  ReaderTheme,
-  {
-    bg: string
-    text: string
-    toolbarBg: string
-    border: string
-    accent: string
-    name: string
-    swatch: string
-  }
-> = {
-  sepia: {
-    bg: 'bg-[#F5F0E6]',
-    text: 'text-[#332A22]',
-    toolbarBg: 'bg-[#EDE6D8]/95 backdrop-blur-md',
-    border: 'border-[#E0D5C1]',
-    accent: '#8C6239',
-    name: '羊皮纸',
-    swatch: '#F5F0E6',
-  },
-  white: {
-    bg: 'bg-[#FBFBFB]',
-    text: 'text-[#1F1F1F]',
-    toolbarBg: 'bg-white/95 backdrop-blur-md',
-    border: 'border-slate-200',
-    accent: '#07C160',
-    name: '纸白',
-    swatch: '#FFFFFF',
-  },
-  mint: {
-    bg: 'bg-[#EAF3EC]',
-    text: 'text-[#1D3828]',
-    toolbarBg: 'bg-[#DDEEE1]/95 backdrop-blur-md',
-    border: 'border-[#CCE3D2]',
-    accent: '#07C160',
-    name: '薄荷青',
-    swatch: '#EAF3EC',
-  },
-  gray: {
-    bg: 'bg-[#ECEBE6]',
-    text: 'text-[#282725]',
-    toolbarBg: 'bg-[#E2E0D8]/95 backdrop-blur-md',
-    border: 'border-[#D4D2C8]',
-    accent: '#07C160',
-    name: '雅致灰',
-    swatch: '#ECEBE6',
-  },
-  dark: {
-    bg: 'bg-[#151516]',
-    text: 'text-[#D4D4D8]',
-    toolbarBg: 'bg-[#1E1E20]/95 backdrop-blur-md',
-    border: 'border-slate-800',
-    accent: '#07C160',
-    name: '夜间黑',
-    swatch: '#18181A',
-  },
-  navy: {
-    bg: 'bg-[#0D1520]',
-    text: 'text-[#C8D1D9]',
-    toolbarBg: 'bg-[#15202E]/95 backdrop-blur-md',
-    border: 'border-slate-800',
-    accent: '#38BDF8',
-    name: '深海蓝',
-    swatch: '#0D1520',
-  },
 }
 
 export const BookReaderModal: React.FC<BookReaderModalProps> = ({
@@ -149,24 +71,46 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
     return Number(localStorage.getItem('taskflow_reader_lineheight')) || 1.8
   })
   const [maxWidth, setMaxWidth] = useState<number>(() => {
-    return Number(localStorage.getItem('taskflow_reader_maxwidth')) || 820
+    return Number(localStorage.getItem('taskflow_reader_maxwidth')) || 780
   })
-  const [fontFamily, setFontFamily] = useState<'sans' | 'serif' | 'kaiti'>(() => {
-    return (localStorage.getItem('taskflow_reader_fontfamily') as any) || 'sans'
+  const [fontFamily, setFontFamily] = useState<ReaderFontFamily>(() => {
+    return (localStorage.getItem('taskflow_reader_fontfamily') as ReaderFontFamily) || 'sans'
+  })
+  const [layoutColumn, setLayoutColumn] = useState<ReaderLayoutColumn>(() => {
+    return (localStorage.getItem('taskflow_reader_layout_column') as ReaderLayoutColumn) || 'single'
   })
 
   // 阅读布局模式：'scroll' 上下无缝连续滑动 (微信读书主打)，'page' 单节翻页
   const [readingMode, setReadingMode] = useState<'scroll' | 'page'>('scroll')
 
-  // 交互控制与侧边栏细分 Tab
+  // 微信读书风格交互控制：抽屉、设置浮窗、划词批注浮窗
   const [showControls, setShowControls] = useState(true)
-  // 默认在桌面端展开侧边目录，方便用户浏览与点击跳转
-  const [isTocOpen, setIsTocOpen] = useState(true)
-  const [sidebarTab, setSidebarTab] = useState<'toc' | 'style' | 'autoscroll'>('toc')
-  const [tocSearchQuery, setTocSearchQuery] = useState('')
-  const [filterMeaningfulOnly, setFilterMeaningfulOnly] = useState(false)
+  const [activeDrawer, setActiveDrawer] = useState<ReaderDrawerTab>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [selectionPopover, setSelectionPopover] = useState<{
+    text: string
+    x: number
+    y: number
+    chapterIndex: number
+    chapterTitle: string
+  } | null>(null)
+
+  const [inspectedHighlight, setInspectedHighlight] = useState<{
+    id: string
+    x: number
+    y: number
+  } | null>(null)
+
+  const {
+    highlights,
+    bookmarks,
+    addHighlight,
+    updateHighlightNote,
+    updateHighlightColor,
+    removeHighlight,
+    toggleBookmark,
+    removeBookmark,
+  } = useReaderAnnotations(book.id)
 
   // 自动滚动引擎状态
   const [isAutoScrolling, setIsAutoScrolling] = useState(false)
@@ -203,7 +147,7 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
   const timerIntervalRef = useRef<NodeJS.Timeout | null>(null)
 
   // 电子书渲染数据
-  const [epubChapters, setEpubChapters] = useState<{ id: string; title: string; html: string; href: string }[]>([])
+  const [epubChapters, setEpubChapters] = useState<EpubChapter[]>([])
   const [textContent, setTextContent] = useState<string[]>([])
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const pdfDocRef = useRef<any>(null)
@@ -348,7 +292,7 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
     })
 
     // 提取每个章节的 HTML 内容，并替换内部图片相对路径
-    const extractedChapters: Array<{ id: string; title: string; html: string; href: string }> = []
+    const extractedChapters: EpubChapter[] = []
 
     for (let i = 0; i < spineItemRefs.length; i++) {
       const href = spineItemRefs[i]
@@ -463,13 +407,15 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
         })
       }
 
-      // 获取 body 内容
+      // 获取 body 内容与纯文本（支撑全书正文搜索）
       const bodyHtml = chapterDoc.body ? chapterDoc.body.innerHTML : rawHtml
+      const plainText = (chapterDoc.body?.textContent || '').replace(/\s+/g, ' ').trim()
       extractedChapters.push({
         id: `ch_${i}`,
         title,
         html: bodyHtml,
         href,
+        plainText,
       })
     }
 
@@ -603,11 +549,17 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
     setAiTOCSuccessMsg(null)
 
     try {
-      // 提取每个章节的开篇纯文本摘要（最多 120 字），为 AI 提供精准的章节真实线索
+      // 提取每个章节的 HTML 标题线索 + 开篇纯文本摘要（最多 180 字），为 AI 提供精准的章节真实线索
       const chaptersWithExcerpt = epubChapters.map((ch, idx) => {
         let excerpt = ''
+        let headingHint = ''
         try {
           const doc = new DOMParser().parseFromString(ch.html, 'text/html')
+          const headingEl = doc.querySelector('h1, h2, h3, h4')
+          const rawHeading = headingEl?.textContent?.replace(/\s+/g, ' ').trim() || ''
+          if (rawHeading && rawHeading.length <= 60) {
+            headingHint = rawHeading
+          }
           excerpt = doc.body.textContent?.replace(/\s+/g, ' ').trim() || ''
         } catch {
           excerpt = ch.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -615,7 +567,9 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
         return {
           index: idx + 1,
           title: ch.title,
-          excerpt: excerpt.slice(0, 120),
+          headingHint: headingHint || undefined,
+          excerpt: excerpt.slice(0, 180),
+          charCount: excerpt.length,
         }
       })
 
@@ -659,7 +613,7 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
         }
         onUpdateBook?.(updatedBook)
 
-        setAiTOCSuccessMsg(`✨ AI 目录矫正成功！已规范整理全部 ${updatedEpubChapters.length} 个章节`)
+        setAiTOCSuccessMsg(`AI 目录矫正成功：已规范整理全部 ${updatedEpubChapters.length} 个章节`)
         setTimeout(() => setAiTOCSuccessMsg(null), 5000)
       }
     } catch (err: any) {
@@ -969,12 +923,12 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
               updated_at: new Date().toISOString(),
             }
             onUpdateBook?.(updatedBookData)
-            setCloudSyncStatus('✅ 已成功备份同步至云端书库！')
+            setCloudSyncStatus('已成功备份同步至云端书库')
             setTimeout(() => setCloudSyncStatus(null), 4000)
           } else {
             onUpdateBook?.(updatedBookData)
             if (res.error) {
-              setCloudSyncStatus(`⚠️ 本地已就绪 (云端提示: ${res.error})`)
+              setCloudSyncStatus(`本地已就绪 (云端提示: ${res.error})`)
               setTimeout(() => setCloudSyncStatus(null), 5000)
             }
           }
@@ -1008,46 +962,125 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
     onClose()
   }
 
+  // 预计算注入了正文划线标记的章节 HTML（保证滚动 60fps 流畅）
+  const highlightedChapterHtmls = useMemo(() => {
+    if (epubChapters.length === 0) return []
+    return epubChapters.map((ch, idx) => {
+      const chHighlights = highlights.filter((h) => h.chapterIndex === idx)
+      return chHighlights.length > 0 ? applyHighlightsToHtml(ch.html, chHighlights) : ch.html
+    })
+  }, [epubChapters, highlights])
+
   if (!isOpen) return null
 
   const currentTheme = THEME_STYLES[theme]
   const currentEpubChapter = epubChapters[currentChapterIndex]
+  const isPdfBook = book.file_format === "pdf" || Boolean(book.file_name?.endsWith(".pdf"))
 
-  // 计算当前阅读进度百分比
+  // 计算当前阅读进度百分比与剩余阅读预估
   let displayPercentage = progressPercentage
   if (displayPercentage === 0) {
-    if (book.file_format === 'pdf' || book.file_name?.endsWith('.pdf')) {
+    if (isPdfBook) {
       displayPercentage = Math.round((currentPage / Math.max(1, pdfTotalPages)) * 100)
     } else if (epubChapters.length > 0) {
       displayPercentage = Math.round(((currentChapterIndex + 1) / epubChapters.length) * 100)
     }
   }
 
-  // 章节目录过滤（关键词搜索与精简核心章节）
-  const visibleChapters = epubChapters.filter((ch) => {
-    if (tocSearchQuery) {
-      return ch.title.toLowerCase().includes(tocSearchQuery.toLowerCase())
+  const remainingPages = Math.max(0, Math.round((book.total_pages || 200) * (1 - displayPercentage / 100)))
+  const estimatedMinutesLeft = Math.max(1, Math.round(remainingPages * 1.1))
+
+  const updateFontFamily = (f: ReaderFontFamily) => {
+    setFontFamily(f)
+    localStorage.setItem("taskflow_reader_fontfamily", f)
+  }
+
+  const updateMaxWidth = (w: number) => {
+    setMaxWidth(w)
+    localStorage.setItem("taskflow_reader_maxwidth", String(w))
+  }
+
+  const updateLayoutColumn = (col: ReaderLayoutColumn) => {
+    setLayoutColumn(col)
+    localStorage.setItem("taskflow_reader_layout_column", col)
+  }
+
+  const isCurrentBookmarked = bookmarks.some(
+    (b) => b.chapterIndex === currentChapterIndex && (!isPdfBook || b.pageNumber === currentPage)
+  )
+
+  const handleToggleBookmark = () => {
+    const chTitle = isPdfBook
+      ? `第 ${currentPage} 页`
+      : currentEpubChapter?.title || `第 ${currentChapterIndex + 1} 节`
+    const excerpt = currentEpubChapter?.plainText?.slice(0, 80)
+    toggleBookmark({
+      chapterIndex: currentChapterIndex,
+      chapterTitle: chTitle,
+      pageNumber: isPdfBook ? currentPage : undefined,
+      excerpt,
+    })
+  }
+
+  const handleToggleDrawer = (tab: Exclude<ReaderDrawerTab, null>) => {
+    setIsSettingsOpen(false)
+    setActiveDrawer((prev) => (prev === tab ? null : tab))
+  }
+
+  const handleToggleDarkQuick = () => {
+    updateTheme(currentTheme.isDark ? "sepia" : "dark")
+  }
+
+  const handleMouseUpTextSelection = () => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) {
+      return
     }
-    if (filterMeaningfulOnly) {
-      // 过滤掉类似 "(续)" 或辅助切片，仅展示主体结构
-      return !ch.title.includes('(续)')
+    const text = sel.toString().trim()
+    if (text.length < 2) return
+    const range = sel.getRangeAt(0)
+    const rect = range.getBoundingClientRect()
+    if (!rect || (rect.width === 0 && rect.height === 0)) return
+
+    // 精确定位划词所在的章节索引（支持上下连读模式跨章节划词）
+    let targetChapIdx = currentChapterIndex
+    const commonEl =
+      range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement
+    const articleEl = commonEl?.closest('article[data-chapter-idx]')
+    if (articleEl) {
+      const parsedIdx = Number(articleEl.getAttribute('data-chapter-idx'))
+      if (!Number.isNaN(parsedIdx)) targetChapIdx = parsedIdx
     }
-    return true
-  })
+
+    setInspectedHighlight(null)
+    setSelectionPopover({
+      text,
+      x: rect.left + rect.width / 2,
+      y: rect.top - 8,
+      chapterIndex: targetChapIdx,
+      chapterTitle: epubChapters[targetChapIdx]?.title || `第 ${targetChapIdx + 1} 节`,
+    })
+  }
+
+  // 双栏模式仅在桌面大屏且处于非 PDF 模式时激活，提升阅读舒适度
+  const effectiveWidth = layoutColumn === "double" && !isPdfBook ? Math.max(maxWidth, 1060) : maxWidth
+  const chapterHighlights = highlights.filter((h) => h.chapterIndex === currentChapterIndex)
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex flex-col ${currentTheme.bg} ${currentTheme.text} transition-colors duration-200 select-text overflow-hidden`}
+      className={`fixed inset-0 z-[100] flex flex-col ${currentTheme.backdropBg} ${currentTheme.text} transition-colors duration-200 select-text overflow-hidden`}
       style={{
         fontFamily:
-          fontFamily === 'serif'
-            ? 'Georgia, Songti SC, SimSun, serif'
-            : fontFamily === 'kaiti'
-            ? 'KaiTi, STKaiti, serif'
-            : 'system-ui, -apple-system, PingFang SC, sans-serif',
+          fontFamily === "serif"
+            ? "Georgia, Songti SC, SimSun, serif"
+            : fontFamily === "kaiti"
+            ? "KaiTi, STKaiti, serif"
+            : "system-ui, -apple-system, PingFang SC, sans-serif",
       }}
     >
-      {/* 注入全局增强排版 CSS：防止 EPUB 内联样式截断正文或拉伸 SVG */}
+      {/* 注入微信读书风格排版 CSS */}
       <style>{`
         .reader-html-content {
           overflow: visible !important;
@@ -1067,1012 +1100,587 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
           line-height: inherit !important;
         }
         .reader-html-content h1, .reader-html-content h2, .reader-html-content h3 {
-          margin-top: 1.8em !important;
+          margin-top: 1.6em !important;
           margin-bottom: 0.8em !important;
           font-weight: 700 !important;
           line-height: 1.4 !important;
+          break-after: avoid !important;
         }
         .reader-html-content img, .reader-html-content svg {
           max-width: 100% !important;
           height: auto !important;
-          max-height: 75vh !important;
+          max-height: 70vh !important;
           object-fit: contain !important;
           margin: 1.5rem auto !important;
           display: block !important;
-          border-radius: 8px !important;
+          border-radius: 10px !important;
+          break-inside: avoid !important;
         }
         .reader-html-content svg image {
           width: 100% !important;
           height: auto !important;
         }
+        /* 微信读书风格正文划线与想法角标 */
+        .reader-hl {
+          border-radius: 3px;
+          padding: 1px 0;
+          color: inherit !important;
+          cursor: pointer;
+          transition: filter 120ms ease;
+        }
+        .reader-hl:hover {
+          filter: brightness(0.95);
+        }
+        .reader-hl-amber {
+          background-color: rgba(251, 191, 36, 0.24) !important;
+          border-bottom: 2px solid rgba(245, 158, 11, 0.72);
+        }
+        .reader-hl-emerald {
+          background-color: rgba(16, 185, 129, 0.20) !important;
+          border-bottom: 2px solid rgba(16, 185, 129, 0.72);
+        }
+        .reader-hl-sky {
+          background-color: rgba(56, 189, 248, 0.22) !important;
+          border-bottom: 2px solid rgba(14, 165, 233, 0.72);
+        }
+        .reader-hl-rose {
+          background-color: rgba(251, 113, 133, 0.22) !important;
+          border-bottom: 2px solid rgba(244, 63, 94, 0.72);
+        }
+        .reader-hl-noted::after {
+          content: ' ✎';
+          font-size: 0.72em;
+          opacity: 0.75;
+          vertical-align: super;
+          margin-left: 1px;
+        }
       `}</style>
 
-      {/* 顶部悬浮控制栏 (微信读书风格，留出 macOS 红黄绿窗口操作区避让边距) */}
-      <div
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          showControls ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0'
-        } ${currentTheme.toolbarBg} border-b ${currentTheme.border} pl-20 sm:pl-24 pr-4 sm:pr-6 py-2.5 flex items-center justify-between shadow-xs select-none`}
+      {/* 极简顶部悬浮导航条 (避让 macOS 红黄绿窗口区) */}
+      <header
+        className={`fixed top-0 left-0 right-0 z-40 transition-all duration-300 ${
+          showControls ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
+        } ${currentTheme.chromeBg} border-b ${currentTheme.border} pl-20 sm:pl-24 pr-4 sm:pr-6 py-2 flex items-center justify-between select-none`}
       >
-        <div className="flex items-center space-x-2.5 min-w-0">
-          {/* 退出阅读按钮 (避让开 macOS 窗口三键，增加文字标识) */}
+        <div className="flex items-center space-x-3 min-w-0">
           <button
             type="button"
             onClick={handleExit}
-            className="px-2.5 py-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 border border-black/10 dark:border-white/10 transition-colors flex items-center space-x-1 text-xs font-semibold shrink-0"
+            className={`px-3 py-1 rounded-full ${currentTheme.hoverBg} border ${currentTheme.border} transition-colors flex items-center space-x-1 text-xs font-semibold shrink-0 cursor-pointer`}
             title="退出阅读并同步进度 (Esc)"
           >
             <X className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">退出</span>
           </button>
 
-          {/* 侧栏功能开关 (点击展开并默认打开目录) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isTocOpen && sidebarTab === 'toc') {
-                setIsTocOpen(false)
-              } else {
-                setIsTocOpen(true)
-                setSidebarTab('toc')
-              }
-            }}
-            className={`px-2.5 py-1 rounded-xl transition-colors flex items-center space-x-1.5 text-xs font-semibold shrink-0 ${
-              isTocOpen && sidebarTab === 'toc'
-                ? 'bg-[#07C160]/15 text-[#07C160] border border-[#07C160]/30'
-                : 'hover:bg-black/5 dark:hover:bg-white/10 border border-black/5 dark:border-white/10'
-            }`}
-            title="展开/收起左侧章节目录"
-          >
-            <PanelLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">目录大纲</span>
-            <span className="text-[10px] px-1 rounded bg-black/5 dark:bg-white/10 font-mono">
-              {epubChapters.length || book.chapters?.length || 0}
+          <div className="min-w-0 flex items-center space-x-2">
+            <h3 className="text-xs sm:text-sm font-bold truncate max-w-[180px] sm:max-w-xs">
+              《{book.title}》
+            </h3>
+            <span className={`text-[11px] truncate hidden md:inline ${currentTheme.mutedText}`}>
+              · {currentEpubChapter?.title || (book.author ? `${book.author} 著` : "沉浸专研")}
             </span>
-          </button>
-
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-bold truncate max-w-xs sm:max-w-md">《{book.title}》</h3>
-            <p className="text-[11px] opacity-60 truncate">
-              {currentEpubChapter?.title || (book.author ? `${book.author} 著` : '沉浸专研')}
-            </p>
           </div>
         </div>
 
-        {/* 顶部中央：专注阅读计时器 & 云端同步状态 */}
-        <div className="hidden md:flex items-center space-x-2">
-          <div className="flex items-center space-x-1.5 px-3 py-1 rounded-full bg-black/5 dark:bg-white/10 text-xs font-mono font-medium">
-            <Clock className="w-3.5 h-3.5 text-[#07C160]" />
-            <span>专注阅读 {formatTimer(readingSeconds)}</span>
+        {/* 右侧极简状态胶囊 */}
+        <div className="flex items-center space-x-2 shrink-0">
+          {chapterHighlights.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleToggleDrawer("notes")}
+              className="hidden sm:flex items-center space-x-1 px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-500 dark:text-amber-300 text-[11px] font-medium cursor-pointer"
+              title="查看本章划线与想法"
+            >
+              <span>本章 {chapterHighlights.length} 条划线</span>
+            </button>
+          )}
+
+          {isCurrentBookmarked && (
+            <span className="hidden sm:inline-flex items-center space-x-1 px-2 py-1 rounded-full bg-sky-500/15 text-sky-500 text-[11px] font-medium">
+              <Bookmark className="w-3 h-3 fill-current" />
+              <span>已加书签</span>
+            </span>
+          )}
+
+          <div className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full ${currentTheme.subtleBg} text-xs font-mono font-medium`}>
+            <Clock className={`w-3.5 h-3.5 ${currentTheme.accentText}`} />
+            <span>{formatTimer(readingSeconds)}</span>
           </div>
 
           {cloudSyncStatus ? (
-            <div className="flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-medium border border-emerald-500/20 animate-in fade-in">
+            <div className={`hidden lg:flex items-center space-x-1 px-2.5 py-1 rounded-full border text-[11px] font-medium ${currentTheme.accentSoftBg}`}>
               {isUploadingToCloud && <Loader2 className="w-3 h-3 animate-spin" />}
               <span>{cloudSyncStatus}</span>
             </div>
           ) : book.cloud_file_url ? (
-            <div className="flex items-center space-x-1 px-2.5 py-1 rounded-full bg-[#07C160]/10 text-[#07C160] text-xs font-medium border border-[#07C160]/20" title="电子书原文件已备份同步至云端存储桶">
+            <div
+              className={`hidden lg:flex items-center space-x-1 px-2.5 py-1 rounded-full border text-[11px] font-medium ${currentTheme.accentSoftBg}`}
+              title="电子书原文件已备份至云端"
+            >
               <Cloud className="w-3.5 h-3.5" />
-              <span>原书已同步云端</span>
-            </div>
-          ) : book.cloud_synced ? (
-            <div className="flex items-center space-x-1 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-medium border border-amber-500/20" title="已同步书籍目录与信息，电子书原文件尚未上传">
-              <Cloud className="w-3.5 h-3.5" />
-              <span>仅大纲已同步 (原书待传)</span>
+              <span>已同步云端</span>
             </div>
           ) : null}
         </div>
+      </header>
 
-        {/* 顶部右侧快捷按钮 */}
-        <div className="flex items-center space-x-1.5">
-          {/* 自动滚动快捷启停 */}
-          <button
-            type="button"
-            onClick={() => setIsAutoScrolling(!isAutoScrolling)}
-            className={`px-2.5 py-1 rounded-xl border text-xs font-medium flex items-center space-x-1 transition-all ${
-              isAutoScrolling
-                ? 'bg-amber-500/15 border-amber-500/30 text-amber-600 dark:text-amber-400 font-bold'
-                : 'border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10'
-            }`}
-            title="一键开始/暂停自动平滑滚屏 (空格键)"
+      {/* 中央主阅读视口（纸张画布 + 沉浸正文） */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleContainerScroll}
+        onWheel={handleWheelOrTouch}
+        onTouchMove={handleWheelOrTouch}
+        onMouseUp={handleMouseUpTextSelection}
+        onClick={(e) => {
+          const target = e.target as HTMLElement
+          const markEl = target.closest('mark[data-hl-id]') as HTMLElement | null
+          if (markEl) {
+            const hlId = markEl.getAttribute('data-hl-id')
+            if (hlId) {
+              const rect = markEl.getBoundingClientRect()
+              setSelectionPopover(null)
+              setInspectedHighlight({
+                id: hlId,
+                x: rect.left + rect.width / 2,
+                y: rect.top - 8,
+              })
+              return
+            }
+          }
+          if (target.closest("button, a, input, textarea, [role=\"button\"]")) return
+          const sel = window.getSelection()
+          if (sel && !sel.isCollapsed) return
+
+          if (inspectedHighlight) {
+            setInspectedHighlight(null)
+            return
+          }
+          if (selectionPopover) {
+            setSelectionPopover(null)
+            return
+          }
+          if (isSettingsOpen) {
+            setIsSettingsOpen(false)
+            return
+          }
+          if (isAutoScrolling) {
+            if (isPausedByManualScroll) setIsPausedByManualScroll(false)
+            else setIsAutoScrolling(false)
+            return
+          }
+          // 微信读书体验：点击正文空白处优雅显隐上下栏与右侧悬浮坞
+          setShowControls((prev) => !prev)
+        }}
+        className="flex-1 h-full overflow-y-auto px-3 sm:px-8 pt-14 pb-20 flex flex-col items-center relative"
+      >
+        {/* 视线聚焦点辅助引导线 */}
+        {showReadingGuideLine && isAutoScrolling && !isPausedByManualScroll && (
+          <div
+            className="fixed left-0 right-0 pointer-events-none z-20 flex items-center justify-center transition-opacity duration-300"
+            style={{ top: "38%" }}
           >
-            {isAutoScrolling ? (
-              <>
-                <Pause className="w-3.5 h-3.5 text-amber-500 fill-current" />
-                <span className="hidden sm:inline">滚屏中 {autoScrollSpeed.toFixed(1)}x</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 text-[#07C160]" />
-                <span className="hidden sm:inline">自动滚动</span>
-              </>
-            )}
-          </button>
-
-          {/* 阅读模式切换：上下连读 vs 单节翻页 */}
-          <button
-            type="button"
-            onClick={() => setReadingMode(readingMode === 'scroll' ? 'page' : 'scroll')}
-            className="px-2.5 py-1 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-medium flex items-center space-x-1 transition-colors"
-            title="切换阅读排版方式（推荐上下连读，支持平滑滚动不漏字）"
-          >
-            {readingMode === 'scroll' ? (
-              <>
-                <ScrollText className="w-3.5 h-3.5 text-[#07C160]" />
-                <span className="hidden sm:inline">上下滑动</span>
-              </>
-            ) : (
-              <>
-                <BookOpen className="w-3.5 h-3.5 text-[#07C160]" />
-                <span className="hidden sm:inline">单节翻页</span>
-              </>
-            )}
-          </button>
-
-          {/* 排版与背景快捷入口：展开侧栏并进入排版 Tab */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isTocOpen && sidebarTab === 'style') {
-                setIsTocOpen(false)
-              } else {
-                setIsTocOpen(true)
-                setSidebarTab('style')
-              }
-            }}
-            className={`p-2 rounded-xl border transition-colors ${
-              isTocOpen && sidebarTab === 'style'
-                ? 'bg-[#07C160]/20 text-[#07C160] border-[#07C160]/30'
-                : 'border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10'
-            }`}
-            title="字体调整与护眼背景设置"
-          >
-            <Palette className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* ========================================================
-          主体阅读视口：左侧功能侧栏 (细分为目录、排版、滚屏) + 中央正文阅读区
-          ======================================================== */}
-      <div className="flex-1 flex overflow-hidden relative pt-12">
-        {/* 左侧多功能侧栏 */}
-        {isTocOpen && (
-          <aside
-            className={`w-72 sm:w-80 shrink-0 h-full border-r ${currentTheme.border} ${currentTheme.toolbarBg} flex flex-col z-30 select-none shadow-sm transition-all duration-200 animate-in slide-in-from-left duration-200`}
-          >
-            {/* 侧栏顶部分段 Tab 切换器 */}
-            <div className="p-2 border-b border-black/5 dark:border-white/10 flex items-center justify-between gap-1.5 shrink-0">
-              <div className="flex items-center space-x-1 bg-black/5 dark:bg-white/5 p-1 rounded-xl flex-1">
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab('toc')}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center space-x-1 transition-all ${
-                    sidebarTab === 'toc'
-                      ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-xs'
-                      : 'opacity-60 hover:opacity-100'
-                  }`}
-                  title="全书目录大纲"
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span>目录</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab('style')}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center space-x-1 transition-all ${
-                    sidebarTab === 'style'
-                      ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-xs'
-                      : 'opacity-60 hover:opacity-100'
-                  }`}
-                  title="字体排版与护眼背景"
-                >
-                  <Palette className="w-3.5 h-3.5" />
-                  <span>排版</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSidebarTab('autoscroll')}
-                  className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center space-x-1 transition-all ${
-                    sidebarTab === 'autoscroll'
-                      ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-xs'
-                      : 'opacity-60 hover:opacity-100'
-                  }`}
-                  title="自动滚动滚屏设置"
-                >
-                  <Gauge className="w-3.5 h-3.5" />
-                  <span>滚屏</span>
-                  {isAutoScrolling && <span className="w-1.5 h-1.5 rounded-full bg-[#07C160] animate-pulse" />}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setIsTocOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 opacity-60 hover:opacity-100 shrink-0"
-                title="收起侧栏"
+            <div className="w-full max-w-4xl mx-auto flex items-center px-6">
+              <div
+                className="h-[1.5px] flex-1 opacity-35"
+                style={{
+                  background: `linear-gradient(to right, transparent, ${currentTheme.accent}, transparent)`,
+                }}
+              />
+              <span
+                className={`px-2.5 py-0.5 text-[10px] font-mono rounded-full select-none backdrop-blur-xs border ${currentTheme.chromeBg} ${currentTheme.border} ${currentTheme.accentText}`}
               >
-                <X className="w-4 h-4" />
-              </button>
+                视线聚焦点
+              </span>
+              <div
+                className="h-[1.5px] flex-1 opacity-35"
+                style={{
+                  background: `linear-gradient(to right, transparent, ${currentTheme.accent}, transparent)`,
+                }}
+              />
             </div>
-
-            {/* TAB 1: 目录大纲 */}
-            {sidebarTab === 'toc' && (
-              <div className="flex-1 flex flex-col min-h-0">
-                {/* 搜索与精简过滤栏 */}
-                <div className="p-3 border-b border-black/5 dark:border-white/10 space-y-2 shrink-0">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-40" />
-                    <input
-                      type="text"
-                      placeholder="搜索章节名..."
-                      value={tocSearchQuery}
-                      onChange={(e) => setTocSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-black/5 dark:bg-white/5 border border-transparent focus:border-[#07C160] outline-none"
-                    />
-                    {tocSearchQuery && (
-                      <button
-                        onClick={() => setTocSearchQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs opacity-50 hover:opacity-100"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] opacity-60 px-1">
-                    <span>
-                      {tocSearchQuery
-                        ? `搜索结果 (${visibleChapters.length} 节)`
-                        : `共 ${epubChapters.length} 节`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFilterMeaningfulOnly(!filterMeaningfulOnly)}
-                      className={`hover:opacity-100 flex items-center space-x-1 ${
-                        filterMeaningfulOnly ? 'text-[#07C160] font-bold' : ''
-                      }`}
-                      title="隐藏中间切片辅助节点，仅保留主要章节"
-                    >
-                      <Filter className="w-3 h-3" />
-                      <span>{filterMeaningfulOnly ? '精简主章' : '显示全部'}</span>
-                    </button>
-                  </div>
-
-                  {/* AI 智能矫正目录按钮与反馈 */}
-                  <div className="pt-0.5">
-                    <button
-                      type="button"
-                      disabled={isCorrectingTOC || epubChapters.length === 0}
-                      onClick={handleAICorrectTOC}
-                      className="w-full py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-500/15 border border-[#07C160]/30 hover:border-[#07C160]/60 text-[#07C160] text-xs font-semibold flex items-center justify-center space-x-1.5 transition-all shadow-xs disabled:opacity-50"
-                      title="调用 AI 深度分析全书开篇正文，自动修复并规范所有章节标题"
-                    >
-                      {isCorrectingTOC ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>AI 正在审校矫正目录...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3.5 h-3.5 text-[#07C160]" />
-                          <span>AI 智能矫正规范目录</span>
-                        </>
-                      )}
-                    </button>
-
-                    {aiTOCSuccessMsg && (
-                      <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium text-center animate-in fade-in">
-                        {aiTOCSuccessMsg}
-                      </p>
-                    )}
-                    {aiTOCErrorMsg && (
-                      <p className="text-[10px] text-red-500 mt-1 leading-snug text-center animate-in fade-in">
-                        {aiTOCErrorMsg}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {/* 章节列表 */}
-                <div className="flex-1 overflow-y-auto p-2 space-y-1 text-xs select-text">
-                  {visibleChapters.length === 0 ? (
-                    <div className="p-6 text-center text-xs opacity-50">
-                      {epubChapters.length === 0 ? '正在提取目录结构...' : '未找到匹配章节'}
-                    </div>
-                  ) : (
-                    visibleChapters.map((ch) => {
-                      const originalIdx = epubChapters.findIndex((c) => c.id === ch.id)
-                      const isActive = currentChapterIndex === originalIdx
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          onClick={() => jumpToChapter(originalIdx)}
-                          className={`w-full text-left px-3 py-2 rounded-xl transition-all flex items-center justify-between group ${
-                            isActive
-                              ? 'bg-[#07C160]/15 text-[#07C160] font-bold shadow-xs border border-[#07C160]/25'
-                              : 'hover:bg-black/5 dark:hover:bg-white/5 opacity-80 hover:opacity-100'
-                          }`}
-                        >
-                          <span className="truncate flex-1 mr-2 leading-snug">{ch.title}</span>
-                          <span className="text-[10px] opacity-40 font-mono shrink-0">#{originalIdx + 1}</span>
-                        </button>
-                      )
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: 排版与背景 */}
-            {sidebarTab === 'style' && (
-              <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs select-none">
-                {/* 护眼主题配色 (6款方案) */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold opacity-80">护眼背景配色</span>
-                    <span className="text-[11px] opacity-50 font-mono">{THEME_STYLES[theme].name}</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(Object.keys(THEME_STYLES) as ReaderTheme[]).map((tKey) => {
-                      const s = THEME_STYLES[tKey]
-                      const isSelected = theme === tKey
-                      return (
-                        <button
-                          key={tKey}
-                          type="button"
-                          onClick={() => updateTheme(tKey)}
-                          className={`p-2 rounded-xl border flex flex-col items-center justify-center space-y-1.5 transition-all ${
-                            isSelected
-                              ? 'ring-2 ring-[#07C160] border-transparent font-bold shadow-sm'
-                              : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100 hover:scale-102'
-                          } ${s.bg} ${s.text}`}
-                        >
-                          <span
-                            className="w-4 h-4 rounded-full border border-black/10 dark:border-white/20 shadow-xs"
-                            style={{ backgroundColor: s.swatch }}
-                          />
-                          <span className="text-[11px]">{s.name}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* 正文字体选择 */}
-                <div className="space-y-2">
-                  <span className="font-semibold opacity-80">阅读字体</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setFontFamily('sans')}
-                      className={`py-2 rounded-xl border text-xs font-sans transition-all ${
-                        fontFamily === 'sans'
-                          ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160] font-bold'
-                          : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                      }`}
-                    >
-                      系统黑体
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFontFamily('serif')}
-                      className={`py-2 rounded-xl border text-xs font-serif transition-all ${
-                        fontFamily === 'serif'
-                          ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160] font-bold'
-                          : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                      }`}
-                    >
-                      典雅宋体
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFontFamily('kaiti')}
-                      className={`py-2 rounded-xl border text-xs transition-all ${
-                        fontFamily === 'kaiti'
-                          ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160] font-bold'
-                          : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                      }`}
-                      style={{ fontFamily: 'KaiTi, STKaiti, serif' }}
-                    >
-                      沉浸楷体
-                    </button>
-                  </div>
-                </div>
-
-                {/* 字号大小 */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold opacity-80">字号大小</span>
-                    <span className="font-mono font-bold text-[#07C160]">{fontSize}px</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => updateFontSize(-1)}
-                      className="px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 font-bold transition-colors"
-                      title="缩小字号"
-                    >
-                      A-
-                    </button>
-                    <input
-                      type="range"
-                      min={13}
-                      max={30}
-                      step={1}
-                      value={fontSize}
-                      onChange={(e) => {
-                        const val = Number(e.target.value)
-                        setFontSize(val)
-                        localStorage.setItem('taskflow_reader_fontsize', String(val))
-                      }}
-                      className="flex-1 accent-[#07C160] cursor-pointer"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateFontSize(1)}
-                      className="px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 font-bold transition-colors"
-                      title="放大字号"
-                    >
-                      A+
-                    </button>
-                  </div>
-                </div>
-
-                {/* 行高间距 */}
-                <div className="space-y-2">
-                  <span className="font-semibold opacity-80">行高间距</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { val: 1.6, label: '紧凑 1.6' },
-                      { val: 1.85, label: '适中 1.85' },
-                      { val: 2.2, label: '宽松 2.2' },
-                    ].map((item) => (
-                      <button
-                        key={item.val}
-                        type="button"
-                        onClick={() => updateLineHeight(item.val)}
-                        className={`py-1.5 rounded-xl border transition-all ${
-                          lineHeight === item.val
-                            ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160] font-bold'
-                            : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 版心宽度 */}
-                <div className="space-y-2">
-                  <span className="font-semibold opacity-80">版心宽度</span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {[
-                      { w: 680, label: '适中 (680)' },
-                      { w: 820, label: '标准 (820)' },
-                      { w: 1020, label: '宽屏 (1020)' },
-                    ].map((item) => (
-                      <button
-                        key={item.w}
-                        type="button"
-                        onClick={() => {
-                          setMaxWidth(item.w)
-                          localStorage.setItem('taskflow_reader_maxwidth', String(item.w))
-                        }}
-                        className={`py-1.5 rounded-xl border transition-all ${
-                          maxWidth === item.w
-                            ? 'border-[#07C160] bg-[#07C160]/10 text-[#07C160] font-bold'
-                            : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 3: 自动滚动 */}
-            {sidebarTab === 'autoscroll' && (
-              <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs select-none">
-                {/* 核心主控大按钮 */}
-                <button
-                  type="button"
-                  onClick={toggleAutoScroll}
-                  className={`w-full py-3.5 px-4 rounded-2xl font-bold flex items-center justify-center space-x-2 shadow-md transition-all ${
-                    isAutoScrolling
-                      ? isPausedByManualScroll
-                        ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 shadow-amber-400/20 ring-2 ring-amber-300 animate-pulse'
-                        : 'bg-amber-500 hover:bg-amber-600 text-slate-950 shadow-amber-500/25 ring-2 ring-amber-400'
-                      : 'bg-[#07C160] hover:bg-[#06AD56] text-white shadow-[#07C160]/25'
-                  }`}
-                >
-                  {isAutoScrolling ? (
-                    isPausedByManualScroll ? (
-                      <>
-                        <Play className="w-4 h-4 fill-current text-slate-950" />
-                        <span>手动浏览挂起中 (点击立即恢复)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="w-4 h-4 fill-current" />
-                        <span>
-                          {book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page'
-                            ? `暂停自动翻页 (剩 ${pageTurnRemaining}s)`
-                            : '暂停自动滚动 (运行中)'}
-                        </span>
-                      </>
-                    )
-                  ) : (
-                    <>
-                      <Play className="w-4 h-4 fill-current" />
-                      <span>
-                        {book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page'
-                          ? '开始定时自动翻页'
-                          : '开始自动平滑滚动'}
-                      </span>
-                    </>
-                  )}
-                </button>
-
-                {/* 区分阅读模式下的专用控制 */}
-                {book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page' ? (
-                  /* PDF 或单节翻页模式：定时翻页设置 */
-                  <div className="space-y-3 p-3.5 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold opacity-80">单页阅读间隔</span>
-                      <span className="font-mono text-[#07C160] font-bold">{autoPageTurnInterval} 秒/页</span>
-                    </div>
-                    <div className="grid grid-cols-5 gap-1">
-                      {[10, 15, 20, 30, 45].map((sec) => (
-                        <button
-                          key={sec}
-                          type="button"
-                          onClick={() => {
-                            setAutoPageTurnInterval(sec)
-                            setPageTurnRemaining(sec)
-                          }}
-                          className={`py-1.5 rounded-xl border text-xs font-mono transition-all ${
-                            autoPageTurnInterval === sec
-                              ? 'border-[#07C160] bg-[#07C160]/15 text-[#07C160] font-bold shadow-xs'
-                              : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                          }`}
-                        >
-                          {sec}s
-                        </button>
-                      ))}
-                    </div>
-                    {isAutoScrolling && (
-                      <div className="pt-1 flex items-center justify-between text-[11px]">
-                        <span className="opacity-70">
-                          ⏳ 下一页倒计时：<b className="font-mono text-[#07C160]">{pageTurnRemaining}</b> 秒
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleNextPage()
-                            setPageTurnRemaining(autoPageTurnInterval)
-                          }}
-                          className="px-2 py-0.5 rounded-lg bg-[#07C160]/10 text-[#07C160] font-semibold hover:bg-[#07C160]/20"
-                        >
-                          立即跳页 ⏩
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  /* 连续滑动模式：平滑速度调节 */
-                  <>
-                    {/* 速度倍率预设档位 */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold opacity-80">速度倍率预设</span>
-                        <span className="font-mono text-[#07C160] font-bold">{autoScrollSpeed.toFixed(1)}x</span>
-                      </div>
-                      <div className="grid grid-cols-5 gap-1">
-                        {[
-                          { speed: 0.8, label: '0.8x', tip: '慢读' },
-                          { speed: 1.2, label: '1.2x', tip: '匀速' },
-                          { speed: 1.8, label: '1.8x', tip: '舒适' },
-                          { speed: 2.5, label: '2.5x', tip: '速读' },
-                          { speed: 3.5, label: '3.5x', tip: '极速' },
-                        ].map((item) => {
-                          const isSelected = Math.abs(autoScrollSpeed - item.speed) < 0.15
-                          return (
-                            <button
-                              key={item.speed}
-                              type="button"
-                              onClick={() => updateAutoScrollSpeed(item.speed)}
-                              className={`py-2 rounded-xl border flex flex-col items-center justify-center transition-all ${
-                                isSelected
-                                  ? 'border-[#07C160] bg-[#07C160]/15 text-[#07C160] font-bold shadow-xs'
-                                  : 'border-black/10 dark:border-white/10 opacity-70 hover:opacity-100'
-                              }`}
-                            >
-                              <span className="font-mono text-xs">{item.label}</span>
-                              <span className="text-[9px] opacity-60">{item.tip}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    {/* 速度精细微调滑块 */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[11px] opacity-70">
-                        <span>精细平滑调速</span>
-                        <span className="font-mono font-medium">
-                          约 {Math.round(30 * autoScrollSpeed)} 像素/秒
-                        </span>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => updateAutoScrollSpeed(autoScrollSpeed - 0.2)}
-                          className="px-2.5 py-1 rounded-lg border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 font-mono"
-                          title="减速 (-)"
-                        >
-                          -
-                        </button>
-                        <input
-                          type="range"
-                          min={0.4}
-                          max={5.0}
-                          step={0.1}
-                          value={autoScrollSpeed}
-                          onChange={(e) => updateAutoScrollSpeed(Number(e.target.value))}
-                          className="flex-1 accent-[#07C160] cursor-pointer"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => updateAutoScrollSpeed(autoScrollSpeed + 0.2)}
-                          className="px-2.5 py-1 rounded-lg border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/5 font-mono"
-                          title="加速 (+)"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {/* 辅助功能选项：视线聚焦点引导线 */}
-                <div className="space-y-2 pt-1 border-t border-black/5 dark:border-white/10">
-                  <div className="flex items-center justify-between py-1">
-                    <div>
-                      <span className="font-semibold opacity-85 block">视线聚焦引导线</span>
-                      <span className="text-[10px] opacity-50">在阅读黄金视线区域显示柔光辅助线</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={toggleReadingGuideLine}
-                      className={`w-10 h-6 rounded-full transition-colors relative ${
-                        showReadingGuideLine ? 'bg-[#07C160]' : 'bg-black/15 dark:bg-white/15'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-transform ${
-                          showReadingGuideLine ? 'left-5' : 'left-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* 智能提示与操作卡片 */}
-                <div className="p-3.5 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 space-y-2 leading-relaxed opacity-85">
-                  <div className="flex items-center space-x-1.5 font-semibold text-[#07C160]">
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>自动滚动操控逻辑</span>
-                  </div>
-                  <ul className="list-disc list-inside space-y-1 text-[11px] opacity-80">
-                    <li>
-                      按 <b>空格键 (Space)</b> 或 <b>点击正文空白</b> 即可随时暂停/继续。
-                    </li>
-                    <li>
-                      按 <b>[ 或 -</b> 减速，按 <b>] 或 +</b> 加速。
-                    </li>
-                    <li>
-                      随时滚动滑轮可自由翻看，系统自动挂起并在停顿 1.8 秒后平滑恢复。
-                    </li>
-                    <li>
-                      阅读至全书最底端时，系统将安全自动停稳。
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            )}
-          </aside>
+          </div>
         )}
 
-        {/* 中央主阅读区 (支持无限平滑滚动与自然上下滑动) */}
+        {/* 纸感阅读画布卡片 */}
         <div
-          ref={scrollContainerRef}
-          onScroll={handleContainerScroll}
-          onWheel={handleWheelOrTouch}
-          onTouchMove={handleWheelOrTouch}
-          onClick={(e) => {
-            if (isSettingsOpen) setIsSettingsOpen(false)
-            // 点击正文空白处快捷切换暂停与恢复
-            const target = e.target as HTMLElement
-            if (!target.closest('button, a, input, [role="button"]') && isAutoScrolling) {
-              if (isPausedByManualScroll) {
-                setIsPausedByManualScroll(false)
-              } else {
-                setIsAutoScrolling(false)
-              }
-            }
+          className={`w-full shrink-0 min-h-[calc(100vh-8.5rem)] rounded-3xl ${currentTheme.paperBg} border ${currentTheme.border} shadow-sm px-6 sm:px-12 md:px-16 py-8 sm:py-12 transition-all duration-200`}
+          style={{
+            maxWidth: `${effectiveWidth}px`,
+            fontSize: `${fontSize}px`,
+            lineHeight: `${lineHeight}`,
           }}
-          className="flex-1 h-full overflow-y-auto px-4 md:px-12 py-8 flex flex-col items-center select-text cursor-default relative"
         >
-          {/* 视线聚焦点辅助引导线 */}
-          {showReadingGuideLine && isAutoScrolling && !isPausedByManualScroll && (
-            <div
-              className="fixed left-0 right-0 pointer-events-none z-20 flex items-center justify-center transition-opacity duration-300"
-              style={{ top: '38%' }}
-            >
-              <div className="w-full max-w-4xl mx-auto flex items-center px-6">
-                <div className="h-[1.5px] flex-1 bg-gradient-to-r from-transparent via-[#07C160]/40 to-transparent" />
-                <span className="px-2.5 py-0.5 text-[10px] font-mono text-[#07C160] bg-black/10 dark:bg-white/10 rounded-full select-none backdrop-blur-xs border border-[#07C160]/20 shadow-xs">
-                  视线聚焦点
-                </span>
-                <div className="h-[1.5px] flex-1 bg-gradient-to-r from-transparent via-[#07C160]/40 to-transparent" />
+          {/* 加载中 */}
+          {isLoading && (
+            <div className="py-32 flex flex-col items-center justify-center space-y-3">
+              <Loader2 className="w-8 h-8 animate-spin text-emerald-500" />
+              <p className="text-xs font-mono opacity-60">正在载入《{book.title}》全文排版...</p>
+            </div>
+          )}
+
+          {/* 无本地文件状态 */}
+          {!isLoading && !fileBuffer && (
+            <div className="py-24 text-center space-y-4 max-w-md mx-auto p-6 rounded-2xl border border-dashed border-black/10 dark:border-white/10">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
+                <BookOpen className="w-6 h-6" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold">本地暂未缓存本书原始文件</h4>
+                <p className="text-xs opacity-60 mt-1 leading-relaxed">
+                  请选择本地 EPUB、PDF 或 TXT 电子书。选择后系统将<b>自动保存至离线存储</b>并<b>同步至云端书库</b>，后续打开免下载秒开。
+                </p>
+              </div>
+
+              {isUploadingToCloud ? (
+                <div className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-full bg-emerald-500/10 text-emerald-500 text-xs font-semibold">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>正在解析并同步原书至云端书库...</span>
+                </div>
+              ) : (
+                <label className="ytm-cta-primary inline-flex items-center space-x-1.5 px-5 py-2.5 text-xs cursor-pointer transition-all">
+                  <Upload className="w-4 h-4" />
+                  <span>选择本地电子书文件（自动同步云端）</span>
+                  <input
+                    type="file"
+                    accept=".epub,.pdf,.txt,.md"
+                    onChange={handleUploadLocalFile}
+                    className="hidden"
+                  />
+                </label>
+              )}
+
+              {cloudSyncStatus && (
+                <p className="text-xs font-medium text-emerald-500 mt-2">{cloudSyncStatus}</p>
+              )}
+            </div>
+          )}
+
+          {/* 1. EPUB 正文渲染 */}
+          {!isLoading && epubChapters.length > 0 && (
+            <>
+              {readingMode === "scroll" ? (
+                <div className="space-y-16">
+                  {epubChapters.map((ch, idx) => (
+                    <article
+                      key={ch.id}
+                      id={`chapter-section-${idx}`}
+                      data-chapter-idx={idx}
+                      className="chapter-section pt-4 border-b border-black/[0.05] dark:border-white/[0.06] pb-12 last:border-b-0"
+                    >
+                      <div className="py-4 mb-6 border-b border-black/[0.05] dark:border-white/[0.06] text-center">
+                        <span className={`text-[11px] font-mono uppercase tracking-widest ${currentTheme.mutedText}`}>
+                          Chapter {idx + 1} / {epubChapters.length}
+                        </span>
+                        <h2 className="text-xl font-bold mt-1">{ch.title}</h2>
+                      </div>
+
+                      <div
+                        className={`reader-html-content leading-relaxed ${
+                          layoutColumn === "double" ? "lg:columns-2 lg:gap-12 lg:column-rule" : ""
+                        }`}
+                        dangerouslySetInnerHTML={{ __html: highlightedChapterHtmls[idx] || ch.html }}
+                      />
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                currentEpubChapter && (
+                  <article data-chapter-idx={currentChapterIndex} className="space-y-4 animate-in fade-in duration-200">
+                    <div className="py-3 mb-4 border-b border-black/[0.05] dark:border-white/[0.06] text-center">
+                      <span className={`text-[11px] font-mono uppercase tracking-widest ${currentTheme.mutedText}`}>
+                        Chapter {currentChapterIndex + 1} / {epubChapters.length}
+                      </span>
+                      <h2 className="text-xl font-bold mt-1">{currentEpubChapter.title}</h2>
+                    </div>
+                    <div
+                      className={`reader-html-content leading-relaxed ${
+                        layoutColumn === "double" ? "lg:columns-2 lg:gap-12" : ""
+                      }`}
+                      dangerouslySetInnerHTML={{
+                        __html: highlightedChapterHtmls[currentChapterIndex] || currentEpubChapter.html,
+                      }}
+                    />
+                  </article>
+                )
+              )}
+            </>
+          )}
+
+          {/* 2. PDF Canvas 渲染 */}
+          {!isLoading && isPdfBook && fileBuffer && (
+            <div className="flex flex-col items-center space-y-4 animate-in fade-in duration-200">
+              <div className="shadow-xl rounded-xl overflow-hidden border border-black/10">
+                <canvas ref={pdfCanvasRef} className="block max-w-full h-auto" />
               </div>
             </div>
           )}
-          <div
-            className="w-full transition-all duration-150 pb-32"
-            style={{
-              maxWidth: `${maxWidth}px`,
-              fontSize: `${fontSize}px`,
-              lineHeight: `${lineHeight}`,
-            }}
-          >
-            {/* 加载中状态 */}
-            {isLoading && (
-              <div className="py-32 flex flex-col items-center justify-center space-y-3">
-                <Loader2 className="w-8 h-8 animate-spin text-[#07C160]" />
-                <p className="text-xs font-mono opacity-60">正在载入《{book.title}》全文排版...</p>
-              </div>
-            )}
 
-            {/* 异常错误或无本地文件状态 */}
-            {!isLoading && !fileBuffer && (
-              <div className="py-24 text-center space-y-4 max-w-md mx-auto p-6 rounded-2xl border border-dashed border-black/10 dark:border-white/10">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-[#07C160]/10 text-[#07C160] flex items-center justify-center">
-                  <BookOpen className="w-6 h-6" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold">本地暂未缓存本书原始文件</h4>
-                  <p className="text-xs opacity-60 mt-1 leading-relaxed">
-                    请选择本地 EPUB、PDF 或 TXT 电子书。选择后系统将<b>自动保存至离线存储</b>并<b>同步至云端书库</b>，后续打开免下载秒开。
-                  </p>
-                </div>
-
-                {isUploadingToCloud ? (
-                  <div className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#07C160]/10 text-[#07C160] text-xs font-semibold">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>正在解析并同步原书至云端书库...</span>
-                  </div>
-                ) : (
-                  <label className="inline-flex items-center space-x-1.5 px-4 py-2.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] text-white text-xs font-semibold cursor-pointer shadow-md shadow-[#07C160]/20 transition-all">
-                    <Upload className="w-4 h-4" />
-                    <span>选择本地电子书文件（自动同步云端）</span>
-                    <input
-                      type="file"
-                      accept=".epub,.pdf,.txt,.md"
-                      onChange={handleUploadLocalFile}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-
-                {cloudSyncStatus && (
-                  <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mt-2">
-                    {cloudSyncStatus}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* 1. EPUB 内容渲染 */}
-            {!isLoading && epubChapters.length > 0 && (
-              <>
-                {readingMode === 'scroll' ? (
-                  /* 上下无缝连续滑动阅读流：全书所有章节自然衔接，上下无限畅读 */
-                  <div className="space-y-16">
-                    {epubChapters.map((ch, idx) => (
-                      <article
-                        key={ch.id}
-                        id={`chapter-section-${idx}`}
-                        className="chapter-section pt-8 border-b border-black/5 dark:border-white/5 pb-12"
-                      >
-                        {/* 章节顶部分隔符与标题 */}
-                        <div className="py-4 mb-6 border-b border-black/5 dark:border-white/5 text-center">
-                          <span className="text-[11px] font-mono opacity-50 uppercase tracking-widest">
-                            Chapter {idx + 1} / {epubChapters.length}
-                          </span>
-                          <h2 className="text-xl font-bold mt-1 text-slate-900 dark:text-white">
-                            {ch.title}
-                          </h2>
-                        </div>
-
-                        {/* 章节正文 */}
-                        <div
-                          className="reader-html-content leading-relaxed"
-                          dangerouslySetInnerHTML={{ __html: ch.html }}
-                        />
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  /* 单节翻页模式 */
-                  currentEpubChapter && (
-                    <article className="space-y-4 animate-in fade-in duration-200">
-                      <div className="py-3 mb-4 border-b border-black/5 dark:border-white/5 text-center">
-                        <span className="text-[11px] font-mono opacity-50 uppercase tracking-widest">
-                          Chapter {currentChapterIndex + 1} / {epubChapters.length}
-                        </span>
-                        <h2 className="text-xl font-bold mt-1">{currentEpubChapter.title}</h2>
-                      </div>
-                      <div
-                        className="reader-html-content leading-relaxed"
-                        dangerouslySetInnerHTML={{ __html: currentEpubChapter.html }}
-                      />
-                    </article>
-                  )
-                )}
-              </>
-            )}
-
-            {/* 2. PDF 页面 Canvas 渲染 */}
-            {!isLoading && (book.file_format === 'pdf' || book.file_name?.endsWith('.pdf')) && fileBuffer && (
-              <div className="flex flex-col items-center space-y-4 animate-in fade-in duration-200">
-                <div className="shadow-2xl rounded-lg overflow-hidden border border-black/10">
-                  <canvas ref={pdfCanvasRef} className="block max-w-full h-auto" />
-                </div>
-              </div>
-            )}
-
-            {/* 3. TXT 纯文本段落渲染 */}
-            {!isLoading && textContent.length > 0 && (
-              <article className="space-y-4 animate-in fade-in duration-200">
-                {textContent.map((p, idx) => (
-                  <p key={idx} className="indent-8 leading-relaxed">
-                    {p}
-                  </p>
-                ))}
-              </article>
-            )}
-          </div>
+          {/* 3. TXT 纯文本渲染 */}
+          {!isLoading && textContent.length > 0 && (
+            <article
+              data-chapter-idx={0}
+              className={`space-y-4 animate-in fade-in duration-200 ${
+                layoutColumn === "double" ? "lg:columns-2 lg:gap-12" : ""
+              }`}
+            >
+              {textContent.map((p, idx) => {
+                const escaped = p
+                  .replace(/&/g, '&amp;')
+                  .replace(/</g, '&lt;')
+                  .replace(/>/g, '&gt;')
+                const markedHtml =
+                  highlights.length > 0 ? applyHighlightsToHtml(escaped, highlights) : escaped
+                return (
+                  <p
+                    key={idx}
+                    className="indent-8 leading-relaxed"
+                    dangerouslySetInnerHTML={{ __html: markedHtml }}
+                  />
+                )
+              })}
+            </article>
+          )}
         </div>
       </div>
 
-      {/* 底部悬浮翻页与导航进度栏 */}
-      <div
-        className={`fixed bottom-0 left-0 right-0 z-50 transition-all duration-300 ${
-          showControls ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0'
-        } ${currentTheme.toolbarBg} border-t ${currentTheme.border} px-4 sm:px-8 py-2.5 flex items-center justify-between select-none shadow-lg`}
+      {/* 微信读书风格：右侧悬浮工具坞 */}
+      <ReaderFloatingDock
+        visible={showControls}
+        activeDrawer={activeDrawer}
+        isSettingsOpen={isSettingsOpen}
+        isBookmarked={isCurrentBookmarked}
+        isAutoScrolling={isAutoScrolling}
+        highlightsCount={highlights.length}
+        bookmarksCount={bookmarks.length}
+        themePalette={currentTheme}
+        onToggleDrawer={handleToggleDrawer}
+        onToggleSettings={() => {
+          setActiveDrawer(null)
+          setIsSettingsOpen((v) => !v)
+        }}
+        onToggleBookmark={handleToggleBookmark}
+        onToggleAutoScroll={toggleAutoScroll}
+        onToggleDarkQuick={handleToggleDarkQuick}
+      />
+
+      {/* 划词悬浮菜单（4色划线 / 写想法 / AI 解读 / 复制） */}
+      {selectionPopover && (
+        <ReaderSelectionPopover
+          selectedText={selectionPopover.text}
+          position={{ x: selectionPopover.x, y: selectionPopover.y }}
+          bookTitle={book.title}
+          onHighlight={(color: HighlightColor, note?: string) => {
+            addHighlight({
+              chapterIndex: selectionPopover.chapterIndex,
+              chapterTitle: selectionPopover.chapterTitle,
+              text: selectionPopover.text,
+              note,
+              color,
+            })
+          }}
+          onClose={() => {
+            setSelectionPopover(null)
+            window.getSelection()?.removeAllRanges()
+          }}
+        />
+      )}
+
+      {/* 点击正文已有划线时弹出的编辑/查看浮窗 */}
+      {inspectedHighlight && (() => {
+        const activeHl = highlights.find((h) => h.id === inspectedHighlight.id)
+        if (!activeHl) return null
+        return (
+          <ReaderHighlightInspector
+            highlight={activeHl}
+            position={{ x: inspectedHighlight.x, y: inspectedHighlight.y }}
+            onChangeColor={updateHighlightColor}
+            onUpdateNote={updateHighlightNote}
+            onDelete={removeHighlight}
+            onClose={() => setInspectedHighlight(null)}
+          />
+        )
+      })()}
+
+      {/* 左侧滑出多功能抽屉（目录 / 笔记划线 / 书签 / 全文搜） */}
+      <ReaderSidebarDrawer
+        activeTab={activeDrawer}
+        onSelectTab={(tab) => setActiveDrawer(tab)}
+        onClose={() => setActiveDrawer(null)}
+        themePalette={currentTheme}
+        epubChapters={epubChapters}
+        bookChapters={book.chapters || []}
+        currentChapterIndex={currentChapterIndex}
+        currentPage={currentPage}
+        isCorrectingTOC={isCorrectingTOC}
+        aiTOCSuccessMsg={aiTOCSuccessMsg}
+        aiTOCErrorMsg={aiTOCErrorMsg}
+        onJumpToChapter={jumpToChapter}
+        onJumpToPage={(p) => setCurrentPage(p)}
+        onAICorrectTOC={handleAICorrectTOC}
+        highlights={highlights}
+        bookmarks={bookmarks}
+        onRemoveHighlight={removeHighlight}
+        onUpdateHighlightNote={updateHighlightNote}
+        onRemoveBookmark={removeBookmark}
+      />
+
+      {/* 右侧悬浮排版设置弹窗 */}
+      <ReaderSettingsPopover
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        theme={theme}
+        themePalette={currentTheme}
+        fontFamily={fontFamily}
+        fontSize={fontSize}
+        lineHeight={lineHeight}
+        maxWidth={maxWidth}
+        layoutColumn={layoutColumn}
+        readingMode={readingMode}
+        isAutoScrolling={isAutoScrolling}
+        autoScrollSpeed={autoScrollSpeed}
+        showReadingGuideLine={showReadingGuideLine}
+        onChangeTheme={updateTheme}
+        onChangeFontFamily={updateFontFamily}
+        onChangeFontSize={updateFontSize}
+        onChangeLineHeight={updateLineHeight}
+        onChangeMaxWidth={updateMaxWidth}
+        onChangeLayoutColumn={updateLayoutColumn}
+        onChangeReadingMode={setReadingMode}
+        onToggleAutoScroll={toggleAutoScroll}
+        onChangeAutoScrollSpeed={updateAutoScrollSpeed}
+        onToggleGuideLine={toggleReadingGuideLine}
+      />
+
+      {/* 底部极简翻页与进度条 */}
+      <footer
+        className={`fixed bottom-0 left-0 right-0 z-40 transition-all duration-300 ${
+          showControls ? "translate-y-0 opacity-100" : "translate-y-full opacity-0 pointer-events-none"
+        } ${currentTheme.chromeBg} border-t ${currentTheme.border} px-4 sm:px-8 py-2 flex items-center justify-between select-none`}
       >
-        {/* 上一节 / 上一屏 */}
+        {/* 顶部超薄全书进度线 */}
+        <div className={`absolute top-0 left-0 right-0 h-[2px] ${currentTheme.subtleBg}`}>
+          <div
+            className="h-full transition-all duration-300"
+            style={{ width: `${displayPercentage}%`, backgroundColor: currentTheme.accent }}
+          />
+        </div>
+
         <div className="flex items-center space-x-1.5">
           {epubChapters.length > 0 && (
             <button
               type="button"
               onClick={() => jumpToChapter(currentChapterIndex - 1)}
               disabled={currentChapterIndex <= 0}
-              className="p-1.5 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition-all"
-              title="跳转至上一章开头"
+              className={`p-1.5 rounded-full border ${currentTheme.border} ${currentTheme.hoverBg} text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer`}
+              title="上一章"
             >
-              <ChevronsLeft className="w-4 h-4" />
+              <ChevronsLeft className="w-3.5 h-3.5" />
             </button>
           )}
-
           <button
             type="button"
             onClick={handlePrevPage}
-            className="px-3 py-1.5 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold flex items-center space-x-1 transition-all"
-            title="向上翻页或滑动一屏 (PageUp)"
+            className={`px-3 py-1 rounded-full border ${currentTheme.border} ${currentTheme.hoverBg} text-xs font-semibold flex items-center space-x-1 transition-all cursor-pointer`}
+            title="上一页 (PageUp)"
           >
-            <ChevronUp className="w-4 h-4" />
+            <ChevronUp className="w-3.5 h-3.5" />
             <span>上一页</span>
           </button>
         </div>
 
-        {/* 中央翻页进度条与章节名 */}
-        <div className="flex items-center space-x-3 text-xs font-mono">
-          <span className="opacity-70 font-semibold max-w-[160px] sm:max-w-xs truncate">
+        <div className="flex items-center space-x-2.5 text-[11px] font-mono">
+          <span className={`max-w-[140px] sm:max-w-xs truncate font-medium ${currentTheme.mutedText}`}>
             {epubChapters.length > 0
               ? currentEpubChapter?.title || `第 ${currentChapterIndex + 1} 节`
               : `第 ${currentPage} / ${pdfTotalPages} 页`}
           </span>
-
-          <span className="px-2 py-0.5 rounded-full bg-[#07C160]/15 text-[#07C160] font-bold">
+          <span className={`px-2 py-0.5 rounded-full border font-bold ${currentTheme.accentSoftBg}`}>
             {displayPercentage}%
+          </span>
+          <span className={`hidden sm:inline ${currentTheme.mutedText}`}>
+            · 约剩 {estimatedMinutesLeft} 分钟
           </span>
         </div>
 
-        {/* 下一节 / 下一屏 */}
         <div className="flex items-center space-x-1.5">
           <button
             type="button"
             onClick={handleNextPage}
-            className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-xs font-semibold flex items-center space-x-1 shadow-sm transition-all"
-            title="向下翻页或滑动一屏 (PageDown / 空格键)"
+            className={`px-3.5 py-1 rounded-full text-xs font-bold flex items-center space-x-1 transition-all cursor-pointer active:scale-97 ${currentTheme.ctaBg}`}
+            title="下一页 (PageDown / 空格)"
           >
             <span>下一页</span>
-            <ChevronDown className="w-4 h-4" />
+            <ChevronDown className="w-3.5 h-3.5" />
           </button>
-
           {epubChapters.length > 0 && (
             <button
               type="button"
               onClick={() => jumpToChapter(currentChapterIndex + 1)}
               disabled={currentChapterIndex >= epubChapters.length - 1}
-              className="p-1.5 rounded-xl border border-black/10 dark:border-white/10 hover:bg-black/5 dark:hover:bg-white/10 text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition-all"
-              title="跳转至下一章开头"
+              className={`p-1.5 rounded-full border ${currentTheme.border} ${currentTheme.hoverBg} text-xs font-semibold disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer`}
+              title="下一章"
             >
-              <ChevronsRight className="w-4 h-4" />
+              <ChevronsRight className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
-      </div>
+      </footer>
 
-      {/* 悬浮自动滚动控制胶囊 (即便侧栏收起也能随时调速/暂停) */}
+      {/* 悬浮自动滚动控制胶囊 */}
       {isAutoScrolling && (
-        <div className="fixed bottom-14 right-6 z-50 flex items-center space-x-2 px-3.5 py-2 rounded-full bg-slate-900/90 text-white shadow-2xl backdrop-blur-md border border-white/20 animate-in fade-in slide-in-from-bottom-3 duration-200 select-none">
+        <div
+          className={`fixed bottom-16 right-6 z-50 flex items-center space-x-2 px-3.5 py-1.5 rounded-full shadow-xl border animate-in fade-in slide-in-from-bottom-3 duration-200 select-none ${currentTheme.chromeBg} ${currentTheme.border} ${currentTheme.text}`}
+        >
           {isPausedByManualScroll ? (
             <>
-              <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              <span className="text-xs font-semibold text-amber-300">手动微调挂起中</span>
+              <div className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+              <span className="text-xs font-semibold text-amber-500">手动微调挂起中</span>
               <button
                 type="button"
                 onClick={() => setIsPausedByManualScroll(false)}
-                className="px-2 py-0.5 rounded-full bg-[#07C160] hover:bg-[#06AD56] text-[11px] font-bold text-white transition-colors shadow-xs"
-                title="立即恢复自动滚屏"
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${currentTheme.ctaBg}`}
               >
                 恢复
               </button>
             </>
           ) : (
             <>
-              <div className="w-2 h-2 rounded-full bg-[#07C160] animate-ping" />
+              <div
+                className="w-2 h-2 rounded-full animate-ping"
+                style={{ backgroundColor: currentTheme.accent }}
+              />
               <span className="text-xs font-semibold">
-                {book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page'
+                {isPdfBook || readingMode === "page"
                   ? `自动翻页 (${pageTurnRemaining}s)`
-                  : '自动滚动中'}
+                  : "自动滚动中"}
               </span>
-              {!(book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page') && (
-                <span className="text-xs font-mono text-[#07C160] font-bold">
-                  {autoScrollSpeed.toFixed(1)}x
-                </span>
-              )}
-              {!(book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page') && (
-                <button
-                  type="button"
-                  onClick={() => updateAutoScrollSpeed(autoScrollSpeed - 0.2)}
-                  className="w-5 h-5 rounded-full hover:bg-white/20 flex items-center justify-center text-xs font-mono transition-colors"
-                  title="减速 (-)"
-                >
-                  -
-                </button>
+              {!(isPdfBook || readingMode === "page") && (
+                <>
+                  <span className={`text-xs font-mono font-bold ${currentTheme.accentText}`}>
+                    {autoScrollSpeed.toFixed(1)}x
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateAutoScrollSpeed(autoScrollSpeed - 0.2)}
+                    className={`w-5 h-5 rounded-full ${currentTheme.hoverBg} flex items-center justify-center text-xs font-mono transition-colors cursor-pointer`}
+                  >
+                    -
+                  </button>
+                </>
               )}
               <button
                 type="button"
                 onClick={toggleAutoScroll}
-                className="px-2.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-600 text-[11px] font-bold text-slate-950 transition-colors"
-                title="暂停滚屏 (快捷键: 空格键)"
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${currentTheme.ctaBg}`}
               >
                 暂停
               </button>
-              {!(book.file_format === 'pdf' || book.file_name?.endsWith('.pdf') || readingMode === 'page') ? (
+              {!(isPdfBook || readingMode === "page") ? (
                 <button
                   type="button"
                   onClick={() => updateAutoScrollSpeed(autoScrollSpeed + 0.2)}
-                  className="w-5 h-5 rounded-full hover:bg-white/20 flex items-center justify-center text-xs font-mono transition-colors"
-                  title="加速 (+)"
+                  className={`w-5 h-5 rounded-full ${currentTheme.hoverBg} flex items-center justify-center text-xs font-mono transition-colors cursor-pointer`}
                 >
                   +
                 </button>
@@ -2083,10 +1691,9 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
                     handleNextPage()
                     setPageTurnRemaining(autoPageTurnInterval)
                   }}
-                  className="px-2 py-0.5 rounded-full bg-[#07C160] hover:bg-[#06AD56] text-[10px] font-bold text-white transition-colors"
-                  title="立即翻下一页"
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition-colors cursor-pointer ${currentTheme.ctaBg}`}
                 >
-                  下一页 ⏩
+                  下一页
                 </button>
               )}
             </>
@@ -2097,8 +1704,7 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
               setIsAutoScrolling(false)
               setIsPausedByManualScroll(false)
             }}
-            className="w-4 h-4 text-white/50 hover:text-white flex items-center justify-center ml-1 text-xs"
-            title="关闭自动滚屏"
+            className={`w-5 h-5 rounded-full ${currentTheme.mutedText} ${currentTheme.hoverBg} hover:opacity-100 flex items-center justify-center ml-0.5 text-xs cursor-pointer`}
           >
             ✕
           </button>

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="lf-bg" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141C2B" />
+      <stop offset="55%" stop-color="#0B0F18" />
+      <stop offset="100%" stop-color="#06090F" />
+    </linearGradient>
+
+    <radialGradient id="lf-aura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(340 280) rotate(42) scale(640 520)">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="lf-wave-main" x1="210" y1="740" x2="820" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="52%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#38BDF8" />
+    </linearGradient>
+
+    <linearGradient id="lf-wave-sub" x1="240" y1="640" x2="770" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#A7F3D0" stop-opacity="0.95" />
+    </linearGradient>
+
+    <radialGradient id="lf-spark" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FDE68A" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EA580C" />
+    </radialGradient>
+
+    <filter id="lf-glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="18" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- macOS Squircle Base -->
+  <rect x="48" y="48" width="928" height="928" rx="216" fill="url(#lf-bg)" />
+  <rect x="48" y="48" width="928" height="928" rx="216" fill="url(#lf-aura)" />
+  <rect x="52" y="52" width="920" height="920" rx="212" stroke="rgba(255,255,255,0.12)" stroke-width="4" />
+
+  <!-- Subtle Inner Orbital Rhythm Ring -->
+  <circle cx="512" cy="512" r="300" stroke="rgba(255,255,255,0.05)" stroke-width="3" stroke-dasharray="14 18" />
+
+  <!-- Secondary Flow Stream (Mind / Reading Rhythm) -->
+  <path
+    d="M244 610 C320 430, 446 390, 526 508 C594 608, 694 590, 774 446"
+    stroke="url(#lf-wave-sub)"
+    stroke-width="44"
+    stroke-linecap="round"
+    opacity="0.38"
+  />
+
+  <!-- Primary Flow Ribbon (Execution -> Mind -> Vitality) -->
+  <path
+    d="M236 694 C312 694, 368 416, 496 416 C618 416, 566 644, 686 644 C758 644, 790 502, 796 364"
+    stroke="url(#lf-wave-main)"
+    stroke-width="76"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    filter="url(#lf-glow)"
+  />
+
+  <!-- Vitality Crest Spark (Daily Focus Pulse) -->
+  <circle cx="792" cy="284" r="46" fill="url(#lf-spark)" />
+  <circle cx="792" cy="284" r="76" stroke="#FBBF24" stroke-opacity="0.28" stroke-width="6" />
+</svg>

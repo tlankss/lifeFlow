@@ -129,14 +129,14 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
         type="button"
         onClick={handleToggle}
         title="点击配置用时 (支持分钟与小时)"
-        className={`flex items-center space-x-1 rounded-lg border transition-all duration-150 cursor-pointer select-none font-medium ${
+        className={`flex items-center space-x-1 rounded-full border transition-all duration-150 cursor-pointer select-none font-medium ${
           size === 'sm'
-            ? 'px-2 py-0.5 text-[11px] leading-tight font-mono'
-            : 'px-2.5 py-1.5 text-xs'
+            ? 'px-2.5 py-0.5 text-[11px] leading-tight font-mono'
+            : 'px-3 py-1.5 text-xs'
         } ${
           isOpen
-            ? 'bg-[#07C160]/10 border-[#07C160]/40 text-[#07C160] shadow-xs'
-            : 'bg-slate-100/80 dark:bg-white/5 border-slate-200/80 dark:border-white/10 hover:border-[#07C160]/40 text-slate-600 dark:text-slate-300 hover:text-[#07C160] hover:bg-[#07C160]/5'
+            ? 'bg-black/[0.06] dark:bg-white/[0.12] border-slate-900/30 dark:border-white/30 text-slate-900 dark:text-white'
+            : 'bg-black/[0.03] dark:bg-white/[0.06] border-black/[0.08] dark:border-white/[0.10] hover:border-black/20 dark:hover:border-white/25 text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
         }`}
       >
         <Clock className={size === 'sm' ? 'w-2.5 h-2.5 shrink-0 opacity-70' : 'w-3.5 h-3.5 shrink-0 opacity-70'} />
@@ -154,22 +154,22 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
           onClick={(e) => e.stopPropagation()}
           className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${
             openUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          } w-56 p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-800 dark:text-slate-100`}
+          } w-56 p-3 ytm-modal rounded-2xl z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-800 dark:text-white`}
         >
           {/* Header */}
-          <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-black/5 dark:border-white/5">
-            <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider flex items-center space-x-1">
+          <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-black/[0.06] dark:border-white/[0.08]">
+            <span className="text-[10px] font-semibold text-slate-400 dark:text-zinc-400 uppercase tracking-wider flex items-center space-x-1">
               <Clock className="w-2.5 h-2.5" />
               <span>选择预估用时</span>
             </span>
-            <span className="text-[10px] font-mono text-[#07C160] font-semibold">
+            <span className="text-[10px] font-mono text-emerald-400 font-semibold">
               当前: {displayText}
             </span>
           </div>
 
           {/* 分钟预设行 */}
           <div className="mb-2">
-            <div className="text-[9px] text-slate-400 font-medium mb-1">分钟 (m)</div>
+            <div className="text-[9px] text-slate-400 dark:text-zinc-500 font-medium mb-1">分钟 (m)</div>
             <div className="grid grid-cols-5 gap-1">
               {MINUTE_PRESETS.map((p) => {
                 const isSelected = value === p.val
@@ -178,10 +178,10 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                     key={p.val}
                     type="button"
                     onClick={(e) => handleSelectPreset(p.val, e)}
-                    className={`py-1 rounded text-xs font-mono transition-all text-center ${
+                    className={`py-1 rounded-full text-xs font-mono transition-all text-center ${
                       isSelected
-                        ? 'bg-[#07C160] text-white font-semibold shadow-xs'
-                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-[#07C160]/10 hover:text-[#07C160] text-slate-700 dark:text-slate-300'
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                        : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-300'
                     }`}
                   >
                     <span>{p.label}</span>
@@ -193,7 +193,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
 
           {/* 小时预设行 (h) */}
           <div className="mb-2.5">
-            <div className="text-[9px] text-slate-400 font-medium mb-1">小时 (h)</div>
+            <div className="text-[9px] text-slate-400 dark:text-zinc-500 font-medium mb-1">小时 (h)</div>
             <div className="grid grid-cols-5 gap-1">
               {HOUR_PRESETS.map((p) => {
                 const isSelected = value === p.val
@@ -202,10 +202,10 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                     key={p.val}
                     type="button"
                     onClick={(e) => handleSelectPreset(p.val, e)}
-                    className={`py-1 rounded text-xs font-mono transition-all text-center ${
+                    className={`py-1 rounded-full text-xs font-mono transition-all text-center ${
                       isSelected
-                        ? 'bg-[#07C160] text-white font-semibold shadow-xs'
-                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-[#07C160]/10 hover:text-[#07C160] text-slate-700 dark:text-slate-300'
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                        : 'bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-300'
                     }`}
                   >
                     <span>{p.label}</span>
@@ -218,9 +218,9 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
           {/* 自定义输入支持选 m / h */}
           <form
             onSubmit={handleApplyCustom}
-            className="pt-2 border-t border-black/5 dark:border-white/5 space-y-1.5"
+            className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] space-y-1.5"
           >
-            <div className="text-[9px] text-slate-400 font-medium">自定义数值与单位:</div>
+            <div className="text-[9px] text-slate-400 dark:text-zinc-500 font-medium">自定义数值与单位:</div>
             <div className="flex items-center space-x-1.5">
               <input
                 type="number"
@@ -230,18 +230,18 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                 value={customValue}
                 onChange={(e) => setCustomValue(e.target.value)}
                 placeholder="数值"
-                className="flex-1 min-w-0 px-2 py-1 rounded-md bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#07C160]"
+                className="flex-1 min-w-0 px-2 py-1 rounded-lg bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs font-mono text-slate-800 dark:text-white focus:outline-none focus:border-slate-900 dark:focus:border-white/40"
               />
 
               {/* 单位切换器: m / h */}
-              <div className="flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-white/5 text-[11px] font-mono shrink-0">
+              <div className="flex items-center p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-[11px] font-mono shrink-0">
                 <button
                   type="button"
                   onClick={() => setCustomUnit('m')}
-                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                  className={`px-2 py-0.5 rounded-full transition-colors ${
                     customUnit === 'm'
-                      ? 'bg-[#07C160] text-white font-semibold shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                      : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
                   }`}
                 >
                   m
@@ -249,10 +249,10 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
                 <button
                   type="button"
                   onClick={() => setCustomUnit('h')}
-                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                  className={`px-2 py-0.5 rounded-full transition-colors ${
                     customUnit === 'h'
-                      ? 'bg-[#07C160] text-white font-semibold shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                      : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
                   }`}
                 >
                   h
@@ -261,7 +261,7 @@ export const DurationPicker: React.FC<DurationPickerProps> = ({
 
               <button
                 type="submit"
-                className="px-2 py-1 rounded-md bg-[#07C160] text-white text-xs font-medium hover:bg-[#06AD56] transition-colors shrink-0"
+                className="ytm-cta-primary px-2.5 py-1 text-xs shrink-0"
               >
                 确定
               </button>

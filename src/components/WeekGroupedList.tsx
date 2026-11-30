@@ -13,7 +13,8 @@ import {
   Sparkles,
   Inbox,
 } from 'lucide-react'
-import { Task, SubTask } from '../types'
+import { Task, SubTask, ModuleId } from '../types'
+import { ModuleContext } from '../modules/contract'
 import { TaskItem } from './TaskItem'
 import { formatDuration } from './DurationPicker'
 
@@ -31,20 +32,27 @@ interface WeekGroup {
 interface WeekGroupedListProps {
   tasks: Task[]
   searchQuery?: string
+  viewContext?: string
+  enabledModules?: ModuleId[]
+  moduleContext?: ModuleContext
   onToggleComplete: (task: Task) => void
   onToggleToday?: (task: Task) => void
+  onDeferToTomorrow?: (task: Task) => void
+  onScheduleDate?: (task: Task, dateStr: string) => void
   onDelete: (id: string) => void
   onEdit: (task: Task) => void
   onToggleTimer: (task: Task) => void
   activeTimerTaskId?: string
   onOpenReadingProgress?: (task: Task) => void
   onOpenReader?: (task: Task) => void
+  onOpenRunningLog?: (task: Task) => void
   onToggleSubTask?: (taskId: string, subtaskId: string) => void
   onUpdateSubTask?: (taskId: string, subtaskId: string, updates: Partial<SubTask>) => void
   onDeleteSubTask?: (taskId: string, subtaskId: string) => void
   onAddSubTask?: (taskId: string, subtask: Omit<SubTask, 'id'>) => void
   isCompact: boolean
   onToggleCompact: () => void
+  hideToolbarDensity?: boolean
 }
 
 // 解析任务所归属的周次与阶段信息
@@ -100,20 +108,27 @@ function parseTaskWeek(t: Task): { key: string; label: string; weekNum: number; 
 export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
   tasks,
   searchQuery,
+  viewContext,
+  enabledModules,
+  moduleContext,
   onToggleComplete,
   onToggleToday,
+  onDeferToTomorrow,
+  onScheduleDate,
   onDelete,
   onEdit,
   onToggleTimer,
   activeTimerTaskId,
   onOpenReadingProgress,
   onOpenReader,
+  onOpenRunningLog,
   onToggleSubTask,
   onUpdateSubTask,
   onDeleteSubTask,
   onAddSubTask,
   isCompact,
   onToggleCompact,
+  hideToolbarDensity = false,
 }) => {
   const [selectedWeekTab, setSelectedWeekTab] = useState<string>('all')
   const [expandedWeeks, setExpandedWeeks] = useState<Record<string, boolean>>({})
@@ -273,37 +288,45 @@ export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
 
   if (!hasMultipleWeeks) {
     return (
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between pb-1 px-1 text-xs text-slate-500 dark:text-slate-400">
-          <span>共 {tasks.length} 项任务</span>
-          <button
-            type="button"
-            onClick={onToggleCompact}
-            className={`flex items-center space-x-1 px-2 py-1 rounded-lg border transition-all cursor-pointer ${
-              isCompact
-                ? 'bg-[#07C160]/10 text-[#07C160] border-[#07C160]/30 font-medium'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-            title={isCompact ? '切换为详细卡片视图' : '切换为紧凑单行视图'}
-          >
-            {isCompact ? <AlignJustify className="w-3.5 h-3.5" /> : <LayoutList className="w-3.5 h-3.5" />}
-            <span>{isCompact ? '紧凑视图' : '详细视图'}</span>
-          </button>
-        </div>
+      <div className="space-y-1">
+        {!hideToolbarDensity && (
+          <div className="flex items-center justify-between pb-1 px-1 text-xs text-slate-500 dark:text-white/50">
+            <span>共 {tasks.length} 项任务</span>
+            <button
+              type="button"
+              onClick={onToggleCompact}
+              className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-all cursor-pointer apple-press-subtle ${
+                isCompact
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-[#030303] border-transparent font-semibold'
+                  : 'ytm-pill-btn'
+              }`}
+              title={isCompact ? '切换为详细视图' : '切换为紧凑单行视图'}
+            >
+              {isCompact ? <AlignJustify className="w-3 h-3" /> : <LayoutList className="w-3 h-3" />}
+              <span className="text-[11px]">{isCompact ? '紧凑' : '标准'}</span>
+            </button>
+          </div>
+        )}
 
         {sortedLinearTasks.map((t) => (
           <TaskItem
             key={t.id}
             task={t}
             isCompact={isCompact}
+            viewContext={viewContext}
+            enabledModules={enabledModules}
+            moduleContext={moduleContext}
             onToggleComplete={onToggleComplete}
             onToggleToday={onToggleToday}
+            onDeferToTomorrow={onDeferToTomorrow}
+            onScheduleDate={onScheduleDate}
             onDelete={onDelete}
             onEdit={onEdit}
             onToggleTimer={onToggleTimer}
             isTimerRunning={activeTimerTaskId === t.id}
             onOpenReadingProgress={onOpenReadingProgress}
             onOpenReader={onOpenReader}
+            onOpenRunningLog={onOpenRunningLog}
             onToggleSubTask={onToggleSubTask}
             onUpdateSubTask={onUpdateSubTask}
             onDeleteSubTask={onDeleteSubTask}
@@ -314,107 +337,85 @@ export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
     )
   }
 
-  return (
-    <div className="space-y-3.5">
-      {/* 顶部周次 Tab 跑道 (方案二) + 工具操作栏 */}
-      <div className="sticky top-0 z-20 -mx-1 px-1 py-1.5 bg-[#EDEDED]/90 dark:bg-[#111111]/90 backdrop-blur-md rounded-xl space-y-2 border-b border-black/5 dark:border-white/5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          {/* 横向滚动周次选择器 */}
-          <div className="flex items-center space-x-1.5 overflow-x-auto py-1 scrollbar-none flex-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSelectedWeekTab('all')}
-              className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                selectedWeekTab === 'all'
-                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm shadow-[#07C160]/20 font-semibold'
-                  : 'bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-900'
-              }`}
-            >
-              全部 ({tasks.length})
-            </button>
+  const areAllExpanded = groups.every((g) => expandedWeeks[g.key] !== false)
 
-            {groups.map((g) => {
-              const isSelected = selectedWeekTab === g.key
-              return (
-                <button
-                  key={g.key}
-                  type="button"
-                  onClick={() => {
-                    setSelectedWeekTab(g.key)
-                    // 自动展开所选周
-                    setExpandedWeeks((prev) => ({ ...prev, [g.key]: true }))
-                  }}
-                  className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer flex items-center space-x-1.5 ${
-                    isSelected
-                      ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm shadow-[#07C160]/20 font-semibold'
-                      : g.key === 'recent_inbox'
-                      ? 'bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-400 font-semibold hover:bg-amber-500/20'
-                      : 'bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white dark:hover:bg-slate-900'
+  return (
+    <div className="space-y-3 min-w-0">
+      {/* 顶部周次 Tab 跑道（轻量、无滚动条杂讯、永不裁切） */}
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center space-x-1.5 overflow-x-auto no-scrollbar py-1 flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSelectedWeekTab('all')}
+            className={`shrink-0 px-3 py-1 rounded-full text-xs transition-all cursor-pointer ${
+              selectedWeekTab === 'all' ? 'ytm-chip ytm-chip-active' : 'ytm-chip font-medium'
+            }`}
+          >
+            全部 ({tasks.length})
+          </button>
+
+          {groups.map((g) => {
+            const isSelected = selectedWeekTab === g.key
+            return (
+              <button
+                key={g.key}
+                type="button"
+                onClick={() => {
+                  setSelectedWeekTab(g.key)
+                  setExpandedWeeks((prev) => ({ ...prev, [g.key]: true }))
+                }}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  isSelected ? 'ytm-chip ytm-chip-active' : 'ytm-chip font-medium'
+                }`}
+              >
+                {g.key === 'recent_inbox' && <Inbox className="w-3 h-3 text-amber-400" />}
+                <span>{g.label}</span>
+                <span
+                  className={`text-[10px] font-mono tabular-nums ${
+                    isSelected ? 'opacity-80' : 'opacity-55'
                   }`}
                 >
-                  {g.key === 'recent_inbox' && <Inbox className="w-3.5 h-3.5 text-amber-500" />}
-                  <span>{g.label}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                      isSelected
-                        ? 'bg-white/20 text-white'
-                        : g.key === 'recent_inbox'
-                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold'
-                        : 'bg-black/5 dark:bg-white/10 text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    {g.tasks.length}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+                  {g.tasks.length}
+                </span>
+              </button>
+            )
+          })}
+        </div>
 
-          {/* 右侧展开收起与紧凑视图控制 */}
-          <div className="flex items-center space-x-2 shrink-0 text-xs">
-            {selectedWeekTab === 'all' && (
-              <div className="flex items-center space-x-1">
-                <button
-                  type="button"
-                  onClick={handleExpandAll}
-                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400 transition-colors flex items-center space-x-1"
-                  title="一键展开全部周"
-                >
-                  <ChevronsDown className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">全展开</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCollapseAll}
-                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/70 hover:bg-white dark:hover:bg-slate-900 text-slate-600 dark:text-slate-400 transition-colors flex items-center space-x-1"
-                  title="一键折叠全部周"
-                >
-                  <ChevronsUp className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">全折叠</span>
-                </button>
-              </div>
-            )}
+        {/* 右侧单按钮切换全部展开/收起 + 紧凑视图 */}
+        <div className="flex items-center space-x-1.5 shrink-0 text-xs">
+          {selectedWeekTab === 'all' && (
+            <button
+              type="button"
+              onClick={areAllExpanded ? handleCollapseAll : handleExpandAll}
+              className="ytm-pill-btn px-2.5 py-1 rounded-full flex items-center space-x-1 text-[11px] cursor-pointer"
+              title={areAllExpanded ? '收起全部周分组' : '展开全部周分组'}
+            >
+              {areAllExpanded ? <ChevronsUp className="w-3 h-3" /> : <ChevronsDown className="w-3 h-3" />}
+              <span className="hidden sm:inline">{areAllExpanded ? '全收起' : '全展开'}</span>
+            </button>
+          )}
 
-            {/* 紧凑模式切换 (方案三) */}
+          {!hideToolbarDensity && (
             <button
               type="button"
               onClick={onToggleCompact}
-              className={`flex items-center space-x-1 px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+              className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-all cursor-pointer text-[11px] ${
                 isCompact
-                  ? 'bg-[#07C160]/10 text-[#07C160] border-[#07C160]/30 font-semibold'
-                  : 'bg-white/80 dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-[#030303] border-transparent font-semibold'
+                  : 'ytm-pill-btn'
               }`}
-              title={isCompact ? '切换为详细卡片视图' : '开启紧凑列表模式（节省空间）'}
+              title={isCompact ? '切换为详细卡片视图' : '开启紧凑列表模式'}
             >
-              {isCompact ? <AlignJustify className="w-3.5 h-3.5" /> : <LayoutList className="w-3.5 h-3.5" />}
-              <span>{isCompact ? '紧凑模式' : '标准卡片'}</span>
+              {isCompact ? <AlignJustify className="w-3 h-3" /> : <LayoutList className="w-3 h-3" />}
+              <span>{isCompact ? '紧凑' : '标准'}</span>
             </button>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* 周次折叠分组 Accordion (方案一) */}
-      <div className="space-y-3">
+      {/* 周次折叠分组 Accordion */}
+      <div className="space-y-2.5">
         {displayedGroups.map((g) => {
           const isExpanded = selectedWeekTab !== 'all' || expandedWeeks[g.key] !== false
           const completionRate =
@@ -423,99 +424,90 @@ export const WeekGroupedList: React.FC<WeekGroupedListProps> = ({
           return (
             <div
               key={g.key}
-              className="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white/40 dark:bg-slate-900/40 overflow-hidden shadow-xs transition-all duration-200"
+              className="rounded-2xl border border-black/[0.06] dark:border-white/[0.07] bg-black/[0.015] dark:bg-white/[0.02] overflow-hidden transition-all duration-200"
             >
               {/* 周次折叠标题条 */}
               <div
                 onClick={() => toggleWeekExpand(g.key)}
-                className="px-4 py-3 bg-white/80 dark:bg-slate-900/80 hover:bg-white dark:hover:bg-slate-900/90 cursor-pointer flex items-center justify-between gap-3 select-none transition-colors border-b border-black/[0.03] dark:border-white/5"
+                className="px-4 py-2.5 bg-white/55 dark:bg-white/[0.03] hover:bg-white/85 dark:hover:bg-white/[0.06] cursor-pointer flex items-center justify-between gap-3 select-none transition-colors"
               >
                 <div className="flex items-center space-x-2.5 min-w-0">
                   <div
-                    className={`w-7 h-7 rounded-lg ${
+                    className={`w-6 h-6 rounded-lg ${
                       g.key === 'recent_inbox'
-                        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400'
                     } flex items-center justify-center shrink-0`}
                   >
-                    {g.key === 'recent_inbox' ? <Inbox className="w-4 h-4" /> : <Calendar className="w-4 h-4" />}
+                    {g.key === 'recent_inbox' ? <Inbox className="w-3.5 h-3.5" /> : <Calendar className="w-3.5 h-3.5" />}
                   </div>
 
-                  <div className="flex items-center space-x-2 min-w-0 flex-wrap">
-                    <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white tracking-tight flex items-center space-x-1">
-                      {g.key === 'recent_inbox' && <span>📥</span>}
-                      <span>{g.label}</span>
+                  <div className="flex items-center space-x-2 min-w-0 truncate">
+                    <h3 className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white tracking-tight shrink-0">
+                      {g.label}
                     </h3>
 
                     {g.phaseName && (
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full ${
-                          g.key === 'recent_inbox'
-                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold border border-amber-500/20'
-                            : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium'
-                        }`}
-                      >
-                        {g.phaseName}
+                      <span className="text-[11px] text-slate-500 dark:text-white/55 truncate hidden sm:inline">
+                        · {g.phaseName}
                       </span>
                     )}
 
                     {g.dateRangeStr && (
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500 font-mono">
+                      <span className="text-[11px] text-slate-400 dark:text-white/35 font-mono shrink-0 hidden md:inline">
                         {g.dateRangeStr}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center space-x-3 shrink-0 text-xs">
-                  <div className="flex items-center space-x-2">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {g.tasks.length} 项任务 · 预计 {formatDuration(g.totalMinutes, true)}
-                    </span>
+                <div className="flex items-center space-x-2.5 shrink-0 text-xs">
+                  <span className="text-[11px] text-slate-500 dark:text-white/50 tabular-nums">
+                    {g.tasks.length} 项 · {formatDuration(g.totalMinutes, true)}
+                  </span>
 
-                    {/* 完成度迷你进度条 */}
-                    <div className="hidden sm:flex items-center space-x-1.5">
-                      <div className="w-12 h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full bg-[#07C160] transition-all duration-300 rounded-full"
-                          style={{ width: `${completionRate}%` }}
-                        />
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {g.completedCount}/{g.tasks.length}
-                      </span>
+                  <div className="hidden sm:flex items-center space-x-1.5">
+                    <div className="w-10 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-[#10B981] transition-all duration-300 rounded-full"
+                        style={{ width: `${completionRate}%` }}
+                      />
                     </div>
+                    <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                      {g.completedCount}/{g.tasks.length}
+                    </span>
                   </div>
 
-                  <button
-                    type="button"
-                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-                  >
-                    {isExpanded ? (
-                      <ChevronUp className="w-4 h-4" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4" />
-                    )}
-                  </button>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform duration-150 ${
+                      isExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
                 </div>
               </div>
 
               {/* 展开的任务卡片列表 */}
               {isExpanded && (
-                <div className="p-3 space-y-2 bg-slate-50/30 dark:bg-slate-950/20">
+                <div className="p-2 space-y-0.5 border-t border-black/[0.04] dark:border-white/[0.05]">
                   {g.tasks.map((t) => (
                     <TaskItem
                       key={t.id}
                       task={t}
                       isCompact={isCompact}
+                      viewContext={viewContext}
+                      enabledModules={enabledModules}
+                      moduleContext={moduleContext}
                       onToggleComplete={onToggleComplete}
                       onToggleToday={onToggleToday}
+                      onDeferToTomorrow={onDeferToTomorrow}
+                      onScheduleDate={onScheduleDate}
                       onDelete={onDelete}
                       onEdit={onEdit}
                       onToggleTimer={onToggleTimer}
                       isTimerRunning={activeTimerTaskId === t.id}
                       onOpenReadingProgress={onOpenReadingProgress}
                       onOpenReader={onOpenReader}
+                      onOpenRunningLog={onOpenRunningLog}
                       onToggleSubTask={onToggleSubTask}
                       onUpdateSubTask={onUpdateSubTask}
                       onDeleteSubTask={onDeleteSubTask}

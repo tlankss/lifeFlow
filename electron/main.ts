@@ -1,13 +1,19 @@
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, globalShortcut } from 'electron'
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, globalShortcut, dialog, Notification } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { db } from './db'
+import {
+  deleteStoredCryptoAccount,
+  getPublicCryptoAccounts,
+  saveAndVerifyCryptoAccount,
+  syncStoredCryptoAccount,
+} from './cryptoSync'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
-app.setName('TaskFlow')
+app.setName('lifeFlow')
 
 process.env.DIST = path.join(__dirname, '../dist')
 process.env.VITE_PUBLIC = app.isPackaged ? process.env.DIST : path.join(__dirname, '../public')
@@ -30,7 +36,7 @@ function createWindow() {
   const iconPath = process.env.VITE_PUBLIC ? path.join(process.env.VITE_PUBLIC, 'icon.png') : ''
 
   win = new BrowserWindow({
-    title: 'TaskFlow',
+    title: 'lifeFlow',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     width: 1080,
     height: 720,
@@ -123,10 +129,19 @@ function createWindow() {
 }
 
 function createTray() {
-  const iconPath = process.env.VITE_PUBLIC ? path.join(process.env.VITE_PUBLIC, 'icon.png') : ''
+  const trayTemplatePath = process.env.VITE_PUBLIC
+    ? path.join(process.env.VITE_PUBLIC, 'trayTemplate.png')
+    : ''
+  const fallbackIconPath = process.env.VITE_PUBLIC
+    ? path.join(process.env.VITE_PUBLIC, 'icon.png')
+    : ''
+
   let icon: Electron.NativeImage
-  if (iconPath && fs.existsSync(iconPath)) {
-    icon = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 })
+  if (process.platform === 'darwin' && trayTemplatePath && fs.existsSync(trayTemplatePath)) {
+    icon = nativeImage.createFromPath(trayTemplatePath)
+    icon.setTemplateImage(true)
+  } else if (fallbackIconPath && fs.existsSync(fallbackIconPath)) {
+    icon = nativeImage.createFromPath(fallbackIconPath).resize({ width: 18, height: 18 })
   } else {
     icon = nativeImage.createEmpty()
   }
@@ -135,7 +150,7 @@ function createTray() {
     tray = new Tray(icon)
     const contextMenu = Menu.buildFromTemplate([
       {
-        label: '打开 TaskFlow',
+        label: '打开 lifeFlow',
         click: () => {
           if (!win || win.isDestroyed()) {
             createWindow()
@@ -159,7 +174,7 @@ function createTray() {
       },
       { type: 'separator' },
       {
-        label: '退出 TaskFlow',
+        label: '退出 lifeFlow',
         click: () => {
           isQuitting = true
           app.quit()
@@ -167,9 +182,9 @@ function createTray() {
       },
     ])
 
-    tray.setToolTip('TaskFlow 待办清单与专注监督')
+    tray.setToolTip('lifeFlow · 工作、阅读与体能心流工作台')
     tray.setContextMenu(contextMenu)
-    tray.setTitle(' TaskFlow')
+    tray.setTitle(' lifeFlow')
 
     // Mac 状态栏托盘：点击直接切换显示/隐藏窗口
     tray.on('click', () => {
@@ -195,15 +210,15 @@ function setupAppMenu() {
           {
             label: app.name,
             submenu: [
-              { role: 'about', label: '关于 TaskFlow' },
+              { role: 'about', label: '关于 lifeFlow' },
               { type: 'separator' },
               { role: 'services', label: '服务' },
               { type: 'separator' },
-              { role: 'hide', label: '隐藏 TaskFlow' },
+              { role: 'hide', label: '隐藏 lifeFlow' },
               { role: 'hideOthers', label: '隐藏其他' },
               { role: 'unhide', label: '全部显示' },
               { type: 'separator' },
-              { role: 'quit', label: '退出 TaskFlow' },
+              { role: 'quit', label: '退出 lifeFlow' },
             ],
           },
         ]
@@ -285,7 +300,7 @@ app.on('activate', () => {
 
 app.whenReady().then(() => {
   if (process.platform === 'darwin') {
-    app.setName('TaskFlow')
+    app.setName('lifeFlow')
     const iconPath = process.env.VITE_PUBLIC ? path.join(process.env.VITE_PUBLIC, 'icon.png') : ''
     if (fs.existsSync(iconPath)) {
       const img = nativeImage.createFromPath(iconPath)
@@ -317,6 +332,7 @@ app.whenReady().then(() => {
   ipcMain.handle('db:getTasks', () => db.getTasks())
   ipcMain.handle('db:addTask', (_, task) => db.addTask(task))
   ipcMain.handle('db:addTasks', (_, tasks) => db.addTasks(tasks))
+  ipcMain.handle('db:replaceTasks', (_, tasks) => db.replaceTasks(tasks))
   ipcMain.handle('db:updateTask', (_, id, updates) => db.updateTask(id, updates))
   ipcMain.handle('db:deleteTask', (_, id) => db.deleteTask(id))
   ipcMain.handle('db:getProjects', () => db.getProjects())
@@ -357,16 +373,20 @@ app.whenReady().then(() => {
       return line
     }
 
-    if (apiKey) {
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+
+    if (aiKey) {
       try {
-        const response = await fetch(`${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`, {
+        const response = await fetch(`${aiBaseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            Authorization: `Bearer ${aiKey}`,
           },
           body: JSON.stringify({
-            model: model || 'deepseek-chat',
+            model: aiModel,
             messages: [
               {
                 role: 'system',
@@ -397,7 +417,7 @@ app.whenReady().then(() => {
       (t: any) => t.project_id !== 'work' && t.project_id !== 'meeting'
     )
 
-    return `# 📅 TaskFlow 本周工作总结报告
+    return `# 📅 lifeFlow 本周工作总结报告
 
 > 汇报人身份: **${roleTitle}** | 累计完成任务 **${completedTasks.length}** 项 | 累计有效专注 **${Math.round((totalMinutes / 60) * 10) / 10}** 小时
 
@@ -449,16 +469,20 @@ ${
   ipcMain.handle('ai:breakdownTask', async (_, { title, notes, apiKey, baseUrl, model, userRole }) => {
     const roleTitle = userRole || db.getUserProfile().role_title || '专业人士'
 
-    if (apiKey) {
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+
+    if (aiKey) {
       try {
-        const response = await fetch(`${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`, {
+        const response = await fetch(`${aiBaseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            Authorization: `Bearer ${aiKey}`,
           },
           body: JSON.stringify({
-            model: model || 'deepseek-chat',
+            model: aiModel,
             messages: [
               {
                 role: 'system',
@@ -907,16 +931,20 @@ ${
     endDate.setDate(targetMonday.getDate() + (totalWeeks * 7) - 1)
     const endDateStr = endDate.toISOString().split('T')[0]
 
-    if (apiKey) {
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+
+    if (aiKey) {
       try {
-        const response = await fetch(`${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`, {
+        const response = await fetch(`${aiBaseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            Authorization: `Bearer ${aiKey}`,
           },
           body: JSON.stringify({
-            model: model || 'deepseek-chat',
+            model: aiModel,
             max_tokens: 8192,
             temperature: 0.2,
             messages: [
@@ -1008,17 +1036,20 @@ ${
 
   // AI Connection Test
   ipcMain.handle('ai:testConnection', async (_, { apiKey, baseUrl, model }) => {
-    if (!apiKey) return { success: false, error: '缺少 API Key，请先输入密钥' }
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+    if (!aiKey) return { success: false, error: '缺少 API Key，请先输入密钥' }
     const start = Date.now()
     try {
-      const response = await fetch(`${baseUrl || 'https://api.deepseek.com/v1'}/chat/completions`, {
+      const response = await fetch(`${aiBaseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${aiKey}`,
         },
         body: JSON.stringify({
-          model: model || 'deepseek-chat',
+          model: aiModel,
           messages: [{ role: 'user', content: 'hi' }],
           max_tokens: 5,
         }),
@@ -1040,6 +1071,36 @@ ${
     }
   })
 
+  // Local Folder Sync IPC Handlers
+  ipcMain.handle('sync:selectFolder', async () => {
+    const result = await dialog.showOpenDialog(win || undefined as any, {
+      title: '选择本地同步目录（例如 iCloud Drive / Dropbox / 本地文件夹）',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('sync:readLocalSnapshot', async (_, folderPath: string) => {
+    if (!folderPath) return { exists: false, content: null }
+    const filePath = path.join(folderPath, 'taskflow_sync_snapshot.json')
+    if (!fs.existsSync(filePath)) return { exists: false, content: null }
+    const content = fs.readFileSync(filePath, 'utf-8')
+    return { exists: true, content, filePath }
+  })
+
+  ipcMain.handle('sync:writeLocalSnapshot', async (_, { folderPath, content }: { folderPath: string; content: string }) => {
+    if (!folderPath) throw new Error('未指定本地同步目录')
+    if (!fs.existsSync(folderPath)) {
+      fs.mkdirSync(folderPath, { recursive: true })
+    }
+    const filePath = path.join(folderPath, 'taskflow_sync_snapshot.json')
+    const tmpPath = path.join(folderPath, `.taskflow_sync_snapshot.${Date.now()}.tmp`)
+    fs.writeFileSync(tmpPath, content, 'utf-8')
+    fs.renameSync(tmpPath, filePath)
+    return { success: true, filePath }
+  })
+
   // DevTools IPC Handler
   ipcMain.handle('app:openDevTools', () => {
     if (win) {
@@ -1049,5 +1110,18 @@ ${
         win.webContents.openDevTools({ mode: 'detach' })
       }
     }
+  })
+
+  // Crypto Read-Only API & Risk Notification IPC Handlers
+  ipcMain.handle('invest:getCryptoAccounts', () => getPublicCryptoAccounts())
+  ipcMain.handle('invest:saveCryptoAccount', (_, params) => saveAndVerifyCryptoAccount(params))
+  ipcMain.handle('invest:deleteCryptoAccount', (_, id: string) => deleteStoredCryptoAccount(id))
+  ipcMain.handle('invest:syncCryptoAccount', (_, id: string) => syncStoredCryptoAccount(id))
+  ipcMain.handle('invest:notifyRisk', (_, { title, body }: { title: string; body: string }) => {
+    if (Notification.isSupported()) {
+      new Notification({ title, body }).show()
+      return true
+    }
+    return false
   })
 })

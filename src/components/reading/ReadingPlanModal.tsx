@@ -41,6 +41,9 @@ import { parseBookFile, formatFileSize, SupportedBookFormat } from '../../lib/bo
 import { uploadBookFileToStorage } from '../../lib/supabase'
 import { saveBookBinary } from '../../lib/bookStorage'
 import { DatePicker } from '../DatePicker'
+import { useModalDismiss } from '../../hooks/useModalDismiss'
+import { CustomSelect } from '../CustomSelect'
+import { compressImageFile, formatByteSize } from '../../services/imageCompression'
 
 interface ReadingPlanModalProps {
   isOpen: boolean
@@ -65,6 +68,13 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
   const [totalPages, setTotalPages] = useState<number>(200)
   const [textTOC, setTextTOC] = useState('')
   const [imagePreview, setImagePreview] = useState<string | null>(null)
+  const [imageCompressInfo, setImageCompressInfo] = useState<{
+    originalBytes: number
+    compressedBytes: number
+    savedPercent: number
+  } | null>(null)
+  const [isCompressingImage, setIsCompressingImage] = useState(false)
+  const [coverUrl, setCoverUrl] = useState<string | null>(null)
   const [isRecognizing, setIsRecognizing] = useState(false)
 
   // 电子书文件上传解析状态
@@ -105,7 +115,9 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
       setAuthor(initialBook.author || '')
       setTotalPages(initialBook.total_pages || 100)
       setTextTOC('')
-      setImagePreview(initialBook.cover_url || null)
+      setImagePreview(null)
+      setImageCompressInfo(null)
+      setCoverUrl(initialBook.cover_url || null)
       setChapters(initialBook.chapters || [])
       setBookGuide(
         initialBook.guide
@@ -133,6 +145,8 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
       setTotalPages(200)
       setTextTOC('')
       setImagePreview(null)
+      setImageCompressInfo(null)
+      setCoverUrl(null)
       setChapters([])
       setBookGuide(null)
       setParsedFileInfo(null)
@@ -159,10 +173,12 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
     }
   }, [isOpen, resetFormState])
 
-  const handleModalClose = () => {
+  const handleModalClose = React.useCallback(() => {
     resetFormState()
     onClose()
-  }
+  }, [resetFormState, onClose])
+
+  const { backdropProps } = useModalDismiss({ isOpen, onDismiss: handleModalClose })
 
   if (!isOpen) return null
 
@@ -189,6 +205,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
       if (result.author) setAuthor(result.author)
       setTotalPages(result.totalPages)
       if (result.coverUrl) {
+        setCoverUrl(result.coverUrl)
         setImagePreview(result.coverUrl)
       }
       if (result.chapters && result.chapters.length > 0) {
@@ -237,7 +254,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
           setTotalPages(res.totalPages)
         }
         setDeepSeekSuccessMsg(
-          `✨ DeepSeek 对齐成功！已根据全书排版与目录线索校准全部 ${res.chapters.length} 个章节真实起止页`
+          `DeepSeek 对齐成功：已根据全书排版与目录线索校准全部 ${res.chapters.length} 个章节真实起止页`
         )
       }
     } catch (err: any) {
@@ -319,16 +336,38 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
     }
   }
 
-  // 处理拍照/图片选择
+  // 处理拍照/图片选择（自动压缩分辨率与体积，节省存储并加速多模态识别）
+  const processUploadedImage = async (file: File) => {
+    if (!file || !file.type.startsWith('image/')) {
+      setParseError('请选择有效的图片文件 (JPG / PNG / WebP)')
+      return
+    }
+    setIsCompressingImage(true)
+    setParseError(null)
+    try {
+      const compressed = await compressImageFile(file, {
+        maxWidth: 1280,
+        maxHeight: 1280,
+        quality: 0.82,
+        mimeType: 'image/jpeg',
+      })
+      setImagePreview(compressed.dataUrl)
+      setImageCompressInfo({
+        originalBytes: compressed.originalBytes,
+        compressedBytes: compressed.compressedBytes,
+        savedPercent: compressed.savedPercent,
+      })
+    } catch (err: any) {
+      setParseError(err?.message || '图片压缩处理失败，请重试')
+    } finally {
+      setIsCompressingImage(false)
+    }
+  }
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string
-      setImagePreview(base64)
-    }
-    reader.readAsDataURL(file)
+    e.target.value = ''
+    if (file) processUploadedImage(file)
   }
 
   // 触发 AI 识别（图片或文本）
@@ -339,10 +378,12 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
         imageBase64: imagePreview || undefined,
         textInput: textTOC || undefined,
       })
-      if (res.title && (!bookTitle || bookTitle === '新录入书籍')) {
+      if (res.title && res.title !== '新录入书籍' && (!bookTitle.trim() || bookTitle === '新录入书籍')) {
         setBookTitle(res.title)
       }
-      if (res.author) setAuthor(res.author)
+      if (res.author && (!author.trim() || res.author !== '精选作家')) {
+        setAuthor(res.author)
+      }
       if (res.total_pages) setTotalPages(res.total_pages)
       if (res.chapters.length > 0) {
         setChapters(res.chapters)
@@ -417,7 +458,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
       title: bookTitle.trim() || '未命名书籍',
       author: author.trim() || undefined,
       total_pages: totalPages,
-      cover_url: imagePreview || undefined,
+      cover_url: coverUrl || undefined,
       file_name: parsedFileInfo?.fileName,
       file_format: parsedFileInfo?.format,
       file_size: parsedFileInfo?.fileSize,
@@ -459,7 +500,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
       title: bookTitle.trim() || '未命名书籍',
       author: author.trim() || undefined,
       total_pages: totalPages,
-      cover_url: imagePreview || undefined,
+      cover_url: coverUrl || undefined,
       file_name: parsedFileInfo?.fileName,
       file_format: parsedFileInfo?.format,
       file_size: parsedFileInfo?.fileSize,
@@ -512,22 +553,25 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-md no-drag">
-      <div className="w-full max-w-3xl bg-white dark:bg-[#1E1E1E] border border-black/10 dark:border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-slate-900 dark:text-slate-100 transition-colors">
+    <div
+      {...backdropProps}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md no-drag animate-apple-fade-in"
+    >
+      <div className="w-full max-w-3xl ytm-modal rounded-3xl overflow-hidden flex flex-col max-h-[90vh] text-slate-900 dark:text-white transition-colors animate-apple-spring-in">
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-transparent dark:from-emerald-950/40 dark:via-slate-900 border-b border-black/5 dark:border-white/10 flex items-center justify-between">
+        <div className="px-6 py-4 bg-black/[0.02] dark:bg-white/[0.02] border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#07C160]/15 border border-[#07C160]/30 flex items-center justify-center text-[#07C160]">
+            <div className="w-8 h-8 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center text-emerald-400">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center space-x-2">
                 <span>AI 智能阅读规划器</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#07C160]/10 text-[#07C160] font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-emerald-400 font-mono">
                   步骤 {step}/3
                 </span>
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                 {step === 1 && '上传主流电子书（EPUB/PDF/TXT/MD/MOBI）或拍目录照片，AI 自动提取章节'}
                 {step === 2 && '已识别出全书章节与起止页码，可核对微调'}
                 {step === 3 && '设定阅读目标节奏，生成自适应每日排期并同步到待办清单'}
@@ -537,7 +581,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
           <button
             onClick={handleModalClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+            className="p-2 rounded-full text-slate-400 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -545,25 +589,24 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
         {/* Modal Body */}
         <div className="flex-1 p-6 overflow-y-auto">
-          {/* STEP 1: 录入书籍与 AI 识页 / 电子书上传 */}
+          {/* STEP 1 */}
           {step === 1 && (
             <div className="space-y-5">
-              {/* 书名与作者基础信息 */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    书名 <span className="text-red-500">*</span>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                    书名 <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     placeholder="上传电子书将自动提取书名，也可手动输入"
                     value={bookTitle}
                     onChange={(e) => setBookTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:border-[#07C160]"
+                    className="w-full px-3 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-slate-900 dark:focus:border-white/40"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1">
                     作者 (选填)
                   </label>
                   <input
@@ -571,25 +614,24 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     placeholder="如：詹姆斯·克利尔"
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:border-[#07C160]"
+                    className="w-full px-3 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-slate-900 dark:focus:border-white/40"
                   />
                 </div>
               </div>
 
-              {/* 三种输入方式切换 Segmented Tabs */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-zinc-300">
                     选择书籍录入与目录解析方式：
                   </label>
-                  <div className="flex items-center space-x-1 p-1 bg-black/5 dark:bg-white/5 rounded-xl text-xs font-medium">
+                  <div className="flex items-center space-x-1 p-1 bg-black/[0.04] dark:bg-white/[0.06] rounded-full text-xs font-medium">
                     <button
                       type="button"
                       onClick={() => setInputMode('file')}
-                      className={`px-3 py-1 rounded-lg transition-all flex items-center space-x-1.5 ${
+                      className={`px-3 py-1 rounded-full transition-all flex items-center space-x-1.5 ${
                         inputMode === 'file'
-                          ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-sm font-semibold'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                          ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                          : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
                       }`}
                     >
                       <Upload className="w-3.5 h-3.5" />
@@ -598,10 +640,10 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setInputMode('image')}
-                      className={`px-3 py-1 rounded-lg transition-all flex items-center space-x-1.5 ${
+                      className={`px-3 py-1 rounded-full transition-all flex items-center space-x-1.5 ${
                         inputMode === 'image'
-                          ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-sm font-semibold'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                          ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                          : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
                       }`}
                     >
                       <Camera className="w-3.5 h-3.5" />
@@ -610,10 +652,10 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setInputMode('text')}
-                      className={`px-3 py-1 rounded-lg transition-all flex items-center space-x-1.5 ${
+                      className={`px-3 py-1 rounded-full transition-all flex items-center space-x-1.5 ${
                         inputMode === 'text'
-                          ? 'bg-white dark:bg-slate-800 text-[#07C160] shadow-sm font-semibold'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                          ? 'bg-white dark:bg-white text-slate-900 dark:text-black shadow-xs font-semibold'
+                          : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-white'
                       }`}
                     >
                       <FileText className="w-3.5 h-3.5" />
@@ -622,17 +664,16 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   </div>
                 </div>
 
-                {/* 模式 1: 上传电子书（支持多种主流格式） */}
                 {inputMode === 'file' && (
                   <div className="space-y-3">
                     <div
                       onDragOver={handleDragOver}
                       onDragLeave={handleDragLeave}
                       onDrop={handleDrop}
-                      className={`relative border-2 border-dashed rounded-2xl p-6 transition-all text-center ${
+                      className={`relative border-2 border-dashed rounded-3xl p-6 transition-all text-center ${
                         isDragging
-                          ? 'border-[#07C160] bg-[#07C160]/10 scale-[1.01]'
-                          : 'border-slate-200 dark:border-slate-800 hover:border-[#07C160] dark:hover:border-[#07C160] bg-slate-50/50 dark:bg-slate-900/30'
+                          ? 'border-emerald-400 bg-emerald-500/10 scale-[1.01]'
+                          : 'border-black/[0.10] dark:border-white/[0.14] hover:border-emerald-400/60 bg-black/[0.02] dark:bg-white/[0.03]'
                       }`}
                     >
                       <input
@@ -645,70 +686,69 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
                       {isParsingBook ? (
                         <div className="py-8 space-y-3">
-                          <Loader2 className="w-9 h-9 text-[#07C160] animate-spin mx-auto" />
+                          <Loader2 className="w-9 h-9 text-emerald-400 animate-spin mx-auto" />
                           <div>
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                            <p className="text-xs font-semibold text-slate-800 dark:text-white">
                               正在深度解析书籍格式与目录大纲...
                             </p>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
                               自动提取章节起止页码、作者与封面图片
                             </p>
                           </div>
                         </div>
                       ) : parsedFileInfo ? (
                         <div className="py-4 space-y-3">
-                          <div className="w-12 h-12 rounded-xl bg-[#07C160]/15 text-[#07C160] flex items-center justify-center mx-auto">
+                          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mx-auto">
                             <Check className="w-6 h-6" />
                           </div>
                           <div>
                             <div className="flex items-center justify-center space-x-2">
-                              <span className="uppercase text-[10px] font-mono px-2 py-0.5 rounded bg-[#07C160]/15 text-[#07C160] font-bold">
+                              <span className="uppercase text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">
                                 {parsedFileInfo.format}
                               </span>
-                              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate max-w-xs">
+                              <h4 className="text-xs font-bold text-slate-800 dark:text-white truncate max-w-xs">
                                 {parsedFileInfo.fileName}
                               </h4>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
                               大小: {formatFileSize(parsedFileInfo.fileSize)} · 已提取 {chapters.length} 个章节 · 共 {totalPages} 页
                             </p>
                           </div>
-                          <p className="text-[10px] text-[#07C160] font-medium">
+                          <p className="text-[10px] text-emerald-400 font-medium">
                             点击或拖放新文件可替换
                           </p>
                         </div>
                       ) : (
                         <div className="py-6 space-y-3">
-                          <div className="w-12 h-12 rounded-2xl bg-[#07C160]/10 text-[#07C160] flex items-center justify-center mx-auto">
+                          <div className="w-12 h-12 rounded-2xl bg-black/[0.05] dark:bg-white/[0.08] text-slate-900 dark:text-white flex items-center justify-center mx-auto">
                             <Upload className="w-6 h-6" />
                           </div>
                           <div>
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                              拖放书籍文件到此处，或 <span className="text-[#07C160] underline">点击浏览选择</span>
+                            <p className="text-xs font-semibold text-slate-800 dark:text-white">
+                              拖放书籍文件到此处，或 <span className="text-emerald-400 underline">点击浏览选择</span>
                             </p>
-                            <p className="text-[11px] text-slate-400 mt-1">
+                            <p className="text-[11px] text-slate-400 dark:text-zinc-500 mt-1">
                               支持主流格式：EPUB、PDF、TXT、Markdown、MOBI、AZW3（单文件最大支持 500MB）
                             </p>
                           </div>
 
-                          {/* 格式标签说明徽章 */}
                           <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-mono font-medium">
                               单文件支持最高 500MB
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-sky-500/10 text-sky-400 font-mono font-medium">
                               EPUB
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-red-600 dark:text-red-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-400 font-mono font-medium">
                               PDF
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-mono font-medium">
                               TXT
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 font-mono font-medium">
                               Markdown
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-600 dark:text-purple-400 font-mono font-medium">
+                            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-purple-500/10 text-purple-400 font-mono font-medium">
                               MOBI/AZW3
                             </span>
                           </div>
@@ -717,7 +757,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     </div>
 
                     {parseError && (
-                      <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-400 flex items-center space-x-2">
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 flex items-center space-x-2">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{parseError}</span>
                       </div>
@@ -725,35 +765,69 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   </div>
                 )}
 
-                {/* 模式 2: 上传图片 / 拍照识别 */}
                 {inputMode === 'image' && (
-                  <label className="border-2 border-dashed border-slate-200 dark:border-slate-800 hover:border-[#07C160] dark:hover:border-[#07C160] rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-slate-50/50 dark:bg-slate-900/30">
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      setIsDragging(true)
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setIsDragging(false)
+                      const f = e.dataTransfer.files?.[0]
+                      if (f) processUploadedImage(f)
+                    }}
+                    className={`border-2 border-dashed rounded-3xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors ${
+                      isDragging
+                        ? 'border-emerald-400 bg-emerald-500/10'
+                        : 'border-black/[0.10] dark:border-white/[0.14] hover:border-emerald-400/60 bg-black/[0.02] dark:bg-white/[0.03]'
+                    }`}
+                  >
                     <input
                       type="file"
                       accept="image/*"
                       onChange={handleImageUpload}
                       className="hidden"
                     />
-                    {imagePreview ? (
-                      <div className="relative w-full h-40 rounded-xl overflow-hidden">
-                        <img src={imagePreview} alt="Preview" className="w-full h-full object-contain" />
-                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity text-white text-xs font-semibold">
-                          点击更换照片
+                    {isCompressingImage ? (
+                      <div className="py-6 flex flex-col items-center space-y-2 text-emerald-500">
+                        <Loader2 className="w-7 h-7 animate-spin" />
+                        <span className="text-xs font-medium">正在压缩并优化目录图片...</span>
+                      </div>
+                    ) : imagePreview ? (
+                      <div className="w-full space-y-2">
+                        <div className="relative w-full h-40 rounded-xl overflow-hidden bg-black/20">
+                          <img src={imagePreview} alt="Preview" className="w-full h-full object-contain" />
+                          <div className="absolute inset-0 bg-black/45 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity text-white text-xs font-semibold">
+                            点击或拖入新图片替换
+                          </div>
                         </div>
+                        {imageCompressInfo && (
+                          <div className="flex items-center justify-center space-x-2 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>
+                              已自动压缩：{formatByteSize(imageCompressInfo.originalBytes)} →{' '}
+                              {formatByteSize(imageCompressInfo.compressedBytes)}
+                              {imageCompressInfo.savedPercent > 0 && `（节省 ${imageCompressInfo.savedPercent}%）`}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="text-center space-y-2 py-4">
-                        <Camera className="w-8 h-8 text-[#07C160] mx-auto" />
-                        <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                          拍照或上传实体书目录页照片
+                        <Camera className="w-8 h-8 text-emerald-400 mx-auto" />
+                        <p className="text-xs font-medium text-slate-700 dark:text-zinc-200">
+                          点击或拖拽上传实体书目录页照片
                         </p>
-                        <p className="text-[10px] text-slate-400">调用多模态 AI 视觉模型提取章节标题与页码范围</p>
+                        <p className="text-[10px] text-slate-400 dark:text-zinc-500">
+                          上传时自动压缩至高清轻量尺寸，再调用 AI 提取章节与页码
+                        </p>
                       </div>
                     )}
                   </label>
                 )}
 
-                {/* 模式 3: 粘贴目录文本 */}
                 {inputMode === 'text' && (
                   <div className="flex flex-col">
                     <textarea
@@ -761,15 +835,15 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                       placeholder="复制并粘贴图书目录文字，例如：&#10;第1章 习惯的惊人力量 1&#10;第2章 习惯是如何塑造身份的 25&#10;第3章 打造好习惯的四个步骤 48...&#10;AI 会自动清洗并推导每章页码。"
                       value={textTOC}
                       onChange={(e) => setTextTOC(e.target.value)}
-                      className="w-full p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 leading-relaxed focus:outline-none focus:border-[#07C160] resize-none"
+                      className="w-full p-3.5 rounded-2xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-xs text-slate-800 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 leading-relaxed focus:outline-none focus:border-slate-900 dark:focus:border-white/40 resize-none"
                     />
                   </div>
                 )}
               </div>
 
-              {/* 底部操作按钮 */}
+              {/* Footer */}
               <div className="pt-2 flex items-center justify-between">
-                <div className="text-[11px] text-slate-400 flex items-center space-x-1">
+                <div className="text-[11px] text-slate-400 dark:text-zinc-500 flex items-center space-x-1">
                   <Info className="w-3.5 h-3.5" />
                   <span>
                     {inputMode === 'file'
@@ -782,7 +856,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   <button
                     onClick={() => setStep(2)}
                     disabled={chapters.length === 0}
-                    className="px-6 py-2.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] disabled:opacity-40 text-xs font-semibold text-white shadow-lg shadow-[#07C160]/20 flex items-center space-x-2 transition-all"
+                    className="ytm-cta-primary px-6 py-2.5 disabled:opacity-40 text-xs flex items-center space-x-2 transition-all"
                   >
                     <span>下一步：核对章节目录</span>
                     <ChevronRight className="w-4 h-4" />
@@ -791,7 +865,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   <button
                     onClick={handleStartRecognize}
                     disabled={isRecognizing || (!imagePreview && !textTOC && !bookTitle)}
-                    className="px-6 py-2.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] disabled:opacity-40 text-xs font-semibold text-white shadow-lg shadow-[#07C160]/20 flex items-center space-x-2 transition-all"
+                    className="ytm-cta-primary px-6 py-2.5 disabled:opacity-40 text-xs flex items-center space-x-2 transition-all"
                   >
                     {isRecognizing ? (
                       <>
@@ -811,40 +885,39 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
             </div>
           )}
 
-          {/* STEP 2: 核对与微调章节页码 */}
+          {/* STEP 2 */}
           {step === 2 && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/20 p-3 rounded-xl text-xs text-emerald-800 dark:text-emerald-300">
+              <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/20 p-3 rounded-2xl text-xs text-emerald-700 dark:text-emerald-300">
                 <div className="flex items-center space-x-2">
-                  <Check className="w-4 h-4 text-[#07C160] shrink-0" />
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>
                     解析成功！已提取 <b>{chapters.length}</b> 个章节，全书共 <b>{totalPages}</b> 页。
                   </span>
                 </div>
                 <button
                   onClick={handleAddChapter}
-                  className="px-2 py-1 rounded bg-[#07C160]/20 hover:bg-[#07C160]/30 text-[#07C160] text-[11px] font-semibold flex items-center space-x-1"
+                  className="ytm-pill-btn px-2.5 py-1 text-[11px] font-semibold flex items-center space-x-1"
                 >
                   <Plus className="w-3 h-3" />
                   <span>添加章节</span>
                 </button>
               </div>
 
-              {/* DeepSeek AI 智能工具栏：校准页码 + 全书导读与精读建议 */}
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-500/10 via-indigo-500/10 to-transparent border border-purple-500/25 space-y-3.5">
+              <div className="p-4 rounded-2xl ytm-surface space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center space-x-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center shrink-0">
                       <Sparkles className="w-4 h-4" />
                     </div>
                     <div>
-                      <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
+                      <h4 className="text-xs font-bold text-slate-800 dark:text-white flex items-center space-x-1.5">
                         <span>DeepSeek AI 智能助读与排版校准</span>
-                        <span className="text-[9px] font-mono px-1.5 py-0.2 bg-purple-500/20 text-purple-600 dark:text-purple-400 rounded font-semibold">
+                        <span className="text-[9px] font-mono px-2 py-0.2 bg-purple-500/15 text-purple-400 rounded-full font-semibold">
                           主流精读体系
                         </span>
                       </h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
                         结合原书章节与目录线索，自动纠正畸形页码；参考微信读书与得到体系，生成结构化导读与分层策略
                       </p>
                     </div>
@@ -855,7 +928,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                       type="button"
                       onClick={handleDeepSeekAlign}
                       disabled={isDeepSeekAligning || chapters.length === 0}
-                      className="px-3 py-1.5 rounded-xl border border-purple-500/30 hover:bg-purple-500/10 text-purple-700 dark:text-purple-300 text-xs font-medium flex items-center space-x-1 disabled:opacity-50 transition-all cursor-pointer shadow-sm"
+                      className="ytm-pill-btn px-3 py-1.5 text-xs font-medium flex items-center space-x-1 disabled:opacity-50 transition-all cursor-pointer"
                       title="结合图书出版标准常理与真实文字篇幅，纠正错误截断或畸形分配的起止页码"
                     >
                       {isDeepSeekAligning ? (
@@ -865,7 +938,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-3.5 h-3.5" />
+                          <Sparkles className="w-3.5 h-3.5 text-purple-400" />
                           <span>校准起止页码</span>
                         </>
                       )}
@@ -875,7 +948,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                       type="button"
                       onClick={() => handleDeepSeekGenerateGuide()}
                       disabled={isGeneratingGuide || !bookTitle.trim()}
-                      className="px-3.5 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:bg-purple-800 disabled:opacity-50 text-white text-xs font-semibold shadow-md shadow-purple-600/20 flex items-center space-x-1.5 transition-all cursor-pointer"
+                      className="ytm-cta-primary px-3.5 py-1.5 disabled:opacity-50 text-xs flex items-center space-x-1.5 transition-all cursor-pointer"
                       title="让 DeepSeek 分析本书主旨、提炼破局痛点、核心必读章节、读前三问与自适应节奏"
                     >
                       {isGeneratingGuide ? (
@@ -893,63 +966,60 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   </div>
                 </div>
 
-                {/* 阅读偏好导向切换（杜绝死板默认处理） */}
-                <div className="pt-2 border-t border-purple-500/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+                {/* 阅读偏好导向切换 */}
+                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center space-x-2">
-                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 flex items-center space-x-1">
-                      <Target className="w-3 h-3 text-purple-500" />
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 flex items-center space-x-1">
+                      <Target className="w-3 h-3 text-purple-400" />
                       <span>精读导向偏好：</span>
                     </span>
-                    <div className="inline-flex p-0.5 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5">
+                    <div className="inline-flex p-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.05] dark:border-white/[0.08]">
                       <button
                         type="button"
                         onClick={() => setReadingGoal('deep')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
                           readingGoal === 'deep'
-                            ? 'bg-purple-600 text-white shadow-xs font-semibold'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-white'
                         }`}
-                        title="注重底层机理推演、逐章细品与深度笔记批注"
                       >
-                        🎯 深度研读
+                        深度研读
                       </button>
                       <button
                         type="button"
                         onClick={() => setReadingGoal('fast')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
                           readingGoal === 'fast'
-                            ? 'bg-purple-600 text-white shadow-xs font-semibold'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-white'
                         }`}
-                        title="抓大放小、快速通览全书核心认知模型与颠覆性洞见"
                       >
-                        ⚡ 高效通识
+                        高效通识
                       </button>
                       <button
                         type="button"
                         onClick={() => setReadingGoal('practical')}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all ${
+                        className={`px-3 py-1 rounded-full text-[11px] font-medium transition-all ${
                           readingGoal === 'practical'
-                            ? 'bg-purple-600 text-white shadow-xs font-semibold'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                            ? 'bg-slate-900 dark:bg-white text-white dark:text-black font-semibold'
+                            : 'text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-white'
                         }`}
-                        title="知行合一，聚焦工具心法、实操章节与微行动法则"
                       >
-                        🛠️ 实用践行
+                        实用践行
                       </button>
                     </div>
                   </div>
 
-                  <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                    {readingGoal === 'deep' && '🎯 深度研读：深挖理论内核与批判思考，排期更扎实'}
-                    {readingGoal === 'fast' && '⚡ 高效通识：提炼核心观点，指导跳读掠读，排期更紧凑'}
-                    {readingGoal === 'practical' && '🛠️ 实用践行：聚焦方法论工具章，随读随落地'}
+                  <span className="text-[10px] text-slate-400 dark:text-zinc-500">
+                    {readingGoal === 'deep' && '深度研读：深挖理论内核与批判思考，排期更扎实'}
+                    {readingGoal === 'fast' && '高效通识：提炼核心观点，指导跳读掠读，排期更紧凑'}
+                    {readingGoal === 'practical' && '实用践行：聚焦方法论工具章，随读随落地'}
                   </span>
                 </div>
 
                 {deepSeekSuccessMsg && (
-                  <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex items-center space-x-2">
-                    <Check className="w-4 h-4 shrink-0 text-[#07C160]" />
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-500 dark:text-emerald-300 flex items-center space-x-2">
+                    <Check className="w-4 h-4 shrink-0 text-emerald-400" />
                     <span>{deepSeekSuccessMsg}</span>
                   </div>
                 )}
@@ -957,41 +1027,41 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
               {/* AI 导读与精读建议展示卡片 */}
               {bookGuide && (
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-500/10 via-emerald-500/5 to-teal-500/10 border border-purple-500/25 space-y-4 text-xs animate-in fade-in duration-200">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-500/15 pb-3">
-                    <div className="flex items-center space-x-2 text-purple-700 dark:text-purple-300 font-bold">
-                      <Compass className="w-4 h-4 text-purple-600" />
+                <div className="p-4 rounded-2xl ytm-surface space-y-4 text-xs animate-in fade-in duration-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.08] pb-3">
+                    <div className="flex items-center space-x-2 text-purple-400 font-bold">
+                      <Compass className="w-4 h-4" />
                       <span>
                         {bookGuide.reading_mode === 'fast'
-                          ? '⚡ 高效通识 · AI 导读与精读指南'
+                          ? '高效通识 · AI 导读与精读指南'
                           : bookGuide.reading_mode === 'practical'
-                            ? '🛠️ 实用践行 · AI 导读与精读指南'
-                            : '🎯 深度研读 · AI 导读与精读指南'}
+                            ? '实用践行 · AI 导读与精读指南'
+                            : '深度研读 · AI 导读与精读指南'}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleApplyAIPace(bookGuide.target_days, bookGuide.daily_minutes)}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-white text-[11px] font-semibold flex items-center space-x-1.5 shadow-md shadow-[#07C160]/20 transition-all cursor-pointer"
+                      className="ytm-cta-primary px-3.5 py-1.5 text-[11px] flex items-center space-x-1.5 transition-all cursor-pointer"
                     >
                       <Zap className="w-3.5 h-3.5" />
                       <span>一键采纳建议节奏并排期 ({bookGuide.target_days}天 · {bookGuide.daily_minutes}分钟/天)</span>
                     </button>
                   </div>
 
-                  {/* 1. 导读主旨与破解痛点 */}
-                  <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2.5">
-                    <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-[#07C160]" />
+                  {/* 1. 导读主旨 */}
+                  <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2.5">
+                    <div className="font-semibold text-slate-800 dark:text-white flex items-center space-x-1.5">
+                      <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
                       <span>全书核心主旨与思想价值</span>
                     </div>
-                    <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[11px]">
+                    <p className="text-slate-600 dark:text-zinc-300 leading-relaxed text-[11px]">
                       {bookGuide.summary}
                     </p>
 
                     {bookGuide.core_problem && (
-                      <div className="p-2.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-800 dark:text-purple-300 text-[11px] leading-relaxed flex items-start space-x-2">
-                        <Lightbulb className="w-3.5 h-3.5 text-purple-600 shrink-0 mt-0.5" />
+                      <div className="p-2.5 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-700 dark:text-purple-300 text-[11px] leading-relaxed flex items-start space-x-2">
+                        <Lightbulb className="w-3.5 h-3.5 text-purple-400 shrink-0 mt-0.5" />
                         <div>
                           <strong className="font-semibold">为什么值得读 · 破解的现实痛点：</strong>
                           <span>{bookGuide.core_problem}</span>
@@ -1000,20 +1070,20 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     )}
                   </div>
 
-                  {/* 2. 全书认知演进路线图 */}
+                  {/* 2. 认知演进路线图 */}
                   {bookGuide.reading_roadmap && bookGuide.reading_roadmap.length > 0 && (
-                    <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
-                        <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                    <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+                      <div className="font-semibold text-slate-800 dark:text-white flex items-center space-x-1.5">
+                        <Layers className="w-3.5 h-3.5 text-indigo-400" />
                         <span>全书认知演进逻辑脉络 (Mental Roadmap)</span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                         {bookGuide.reading_roadmap.map((stepItem, sIdx) => (
                           <div
                             key={sIdx}
-                            className="p-2 rounded-lg bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/40 dark:border-indigo-800/30 text-[11px] text-slate-700 dark:text-slate-300"
+                            className="p-2 rounded-lg bg-indigo-500/[0.06] border border-indigo-500/20 text-[11px] text-slate-700 dark:text-zinc-300"
                           >
-                            <span className="font-medium text-indigo-600 dark:text-indigo-400 mr-1.5">
+                            <span className="font-medium text-indigo-400 mr-1.5">
                               {stepItem.slice(0, 2)}
                             </span>
                             <span>{stepItem.slice(2)}</span>
@@ -1023,12 +1093,11 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     </div>
                   )}
 
-                  {/* 3. 分层精读策略：核心精读 vs 建议略读 */}
+                  {/* 3. 分层精读策略 */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {/* 核心精读章节 */}
-                    <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2">
-                      <div className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center space-x-1.5">
-                        <BookmarkCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+                      <div className="font-semibold text-emerald-400 flex items-center space-x-1.5">
+                        <BookmarkCheck className="w-3.5 h-3.5" />
                         <span>核心必读章 (建议逐字深研)</span>
                       </div>
                       <div className="space-y-2">
@@ -1038,15 +1107,15 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                               key={i}
                               className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] space-y-1"
                             >
-                              <div className="flex items-center justify-between text-emerald-900 dark:text-emerald-200 font-semibold">
-                                <span className="truncate">🎯 {ch.title}</span>
+                              <div className="flex items-center justify-between text-emerald-800 dark:text-emerald-200 font-semibold">
+                                <span className="truncate">{ch.title}</span>
                                 {ch.pages && (
-                                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-400">
                                     {ch.pages}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[10px]">
+                              <p className="text-slate-600 dark:text-zinc-300 leading-relaxed text-[10px]">
                                 {ch.reason}
                               </p>
                             </div>
@@ -1055,19 +1124,18 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                           bookGuide.core_chapters.map((ch, i) => (
                             <div
                               key={i}
-                              className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-lg font-medium truncate"
+                              className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg font-medium truncate"
                             >
-                              🎯 {ch}
+                              {ch}
                             </div>
                           ))
                         )}
                       </div>
                     </div>
 
-                    {/* 建议略读/跳读章节 */}
-                    <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2">
-                      <div className="font-semibold text-amber-700 dark:text-amber-400 flex items-center space-x-1.5">
-                        <Clock className="w-3.5 h-3.5 text-amber-500" />
+                    <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+                      <div className="font-semibold text-amber-400 flex items-center space-x-1.5">
+                        <Clock className="w-3.5 h-3.5" />
                         <span>建议略读/选读章 (抓大放小)</span>
                       </div>
                       <div className="space-y-2">
@@ -1077,21 +1145,21 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                               key={i}
                               className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[11px] space-y-1"
                             >
-                              <div className="flex items-center justify-between text-amber-900 dark:text-amber-200 font-semibold">
-                                <span className="truncate">⚡ {ch.title}</span>
+                              <div className="flex items-center justify-between text-amber-800 dark:text-amber-200 font-semibold">
+                                <span className="truncate">{ch.title}</span>
                                 {ch.pages && (
-                                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400">
                                     {ch.pages}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-slate-600 dark:text-slate-300 leading-relaxed text-[10px]">
+                              <p className="text-slate-600 dark:text-zinc-300 leading-relaxed text-[10px]">
                                 {ch.tip}
                               </p>
                             </div>
                           ))
                         ) : (
-                          <div className="p-2.5 rounded-lg bg-amber-500/10 text-amber-800 dark:text-amber-300 text-[11px] leading-relaxed">
+                          <div className="p-2.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px] leading-relaxed">
                             <span>背景介绍与案例铺陈段落可快速略读，核心聚焦点留在论点与总结即可。</span>
                           </div>
                         )}
@@ -1099,22 +1167,21 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 4. 读前灵魂三问 & 落地微行动 */}
+                  {/* 4. 读前三问 & 微行动 */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {/* 读前灵魂三问 */}
                     {bookGuide.pre_reading_questions && bookGuide.pre_reading_questions.length > 0 && (
-                      <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
-                          <HelpCircle className="w-3.5 h-3.5 text-blue-500" />
+                      <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-white flex items-center space-x-1.5">
+                          <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
                           <span>读前灵魂拷问 (带着问题读)</span>
                         </div>
                         <div className="space-y-1.5">
                           {bookGuide.pre_reading_questions.map((q, idx) => (
                             <div
                               key={idx}
-                              className="text-[11px] text-slate-700 dark:text-slate-300 p-2 rounded-lg bg-blue-500/5 border border-blue-500/10 flex items-start space-x-1.5"
+                              className="text-[11px] text-slate-700 dark:text-zinc-300 p-2 rounded-lg bg-sky-500/[0.06] border border-sky-500/15 flex items-start space-x-1.5"
                             >
-                              <span className="font-mono text-blue-500 font-bold shrink-0">{idx + 1}.</span>
+                              <span className="font-mono text-sky-400 font-bold shrink-0">{idx + 1}.</span>
                               <span className="leading-snug">{q}</span>
                             </div>
                           ))}
@@ -1122,20 +1189,19 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                       </div>
                     )}
 
-                    {/* 落地微行动法则 */}
                     {bookGuide.actionable_habits && bookGuide.actionable_habits.length > 0 && (
-                      <div className="p-3.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-black/5 dark:border-white/5 space-y-2">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200 flex items-center space-x-1.5">
-                          <Zap className="w-3.5 h-3.5 text-amber-500" />
+                      <div className="p-3.5 rounded-xl bg-black/[0.025] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] space-y-2">
+                        <div className="font-semibold text-slate-800 dark:text-white flex items-center space-x-1.5">
+                          <Zap className="w-3.5 h-3.5 text-amber-400" />
                           <span>读完立即可用的行动微心法</span>
                         </div>
                         <div className="space-y-1.5">
                           {bookGuide.actionable_habits.map((act, idx) => (
                             <div
                               key={idx}
-                              className="text-[11px] text-slate-700 dark:text-slate-300 p-2 rounded-lg bg-amber-500/5 border border-amber-500/10 flex items-start space-x-1.5"
+                              className="text-[11px] text-slate-700 dark:text-zinc-300 p-2 rounded-lg bg-amber-500/[0.06] border border-amber-500/15 flex items-start space-x-1.5"
                             >
-                              <Check className="w-3 h-3 text-amber-500 shrink-0 mt-0.5" />
+                              <Check className="w-3 h-3 text-amber-400 shrink-0 mt-0.5" />
                               <span className="leading-snug">{act}</span>
                             </div>
                           ))}
@@ -1145,16 +1211,16 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   </div>
 
                   {/* 5. 节奏建议条 */}
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-black/5 dark:bg-white/5 p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-slate-600 dark:text-zinc-300 bg-black/[0.03] dark:bg-white/[0.04] p-3 rounded-xl flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center space-x-1.5">
-                      <span>⏱️</span>
+                      <Clock className="w-3.5 h-3.5 text-purple-400" />
                       <span><strong>科学排期节奏</strong>：{bookGuide.recommended_pace}</span>
                     </div>
-                    <div className="flex items-center space-x-2 shrink-0 font-mono text-[10px] text-purple-700 dark:text-purple-300 font-semibold">
-                      <span className="px-2 py-0.5 rounded-full bg-purple-500/15">
+                    <div className="flex items-center space-x-2 shrink-0 font-mono text-[10px] text-purple-400 font-semibold">
+                      <span className="px-2.5 py-0.5 rounded-full bg-purple-500/15">
                         建议 {bookGuide.target_days} 天
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-purple-500/15">
+                      <span className="px-2.5 py-0.5 rounded-full bg-purple-500/15">
                         每日 {bookGuide.daily_minutes} 分钟
                       </span>
                     </div>
@@ -1163,7 +1229,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
               )}
 
               {parseError && step === 2 && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-400 flex items-center space-x-2">
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-500 flex items-center space-x-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{parseError}</span>
                 </div>
@@ -1176,25 +1242,25 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="group p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col space-y-1.5 text-xs transition-colors hover:border-slate-300 dark:hover:border-slate-700"
+                      className="group p-2.5 rounded-2xl ytm-surface flex flex-col space-y-1.5 text-xs transition-colors hover:border-white/25"
                     >
                       <div className="flex items-center space-x-3">
-                        <span className="w-6 h-6 rounded-full bg-black/5 dark:bg-white/10 flex items-center justify-center font-mono text-[10px] text-slate-500 shrink-0">
+                        <span className="w-6 h-6 rounded-full bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center font-mono text-[10px] text-slate-500 dark:text-zinc-400 shrink-0">
                           {idx + 1}
                         </span>
                         <input
                           type="text"
                           value={ch.title}
                           onChange={(e) => handleUpdateChapter(idx, { title: e.target.value })}
-                          className="flex-1 bg-transparent border-none text-xs font-medium focus:outline-none"
+                          className="flex-1 bg-transparent border-none text-xs font-medium text-slate-900 dark:text-white focus:outline-none"
                         />
-                        <div className="flex items-center space-x-1.5 shrink-0 text-slate-500 font-mono text-[11px]">
+                        <div className="flex items-center space-x-1.5 shrink-0 text-slate-500 dark:text-zinc-400 font-mono text-[11px]">
                           <span>P</span>
                           <input
                             type="number"
                             value={ch.start_page}
                             onChange={(e) => handleUpdateChapter(idx, { start_page: parseInt(e.target.value) || 1 })}
-                            className="w-12 px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center"
+                            className="w-12 px-1.5 py-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-center text-slate-900 dark:text-white"
                           />
                           <span>~</span>
                           <input
@@ -1203,14 +1269,14 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                             onChange={(e) =>
                               handleUpdateChapter(idx, { end_page: parseInt(e.target.value) || ch.start_page })
                             }
-                            className="w-12 px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-center"
+                            className="w-12 px-1.5 py-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.10] text-center text-slate-900 dark:text-white"
                           />
-                          <span className="text-[10px] text-slate-400">({ch.page_count}页)</span>
+                          <span className="text-[10px] text-slate-400 dark:text-zinc-500">({ch.page_count}页)</span>
                           <span
                             className={`text-[9px] px-1.5 py-0.2 rounded font-mono ${
                               pct > 30
-                                ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
-                                : 'bg-slate-200/60 dark:bg-slate-800 text-slate-500'
+                                ? 'bg-purple-500/15 text-purple-400'
+                                : 'bg-black/[0.04] dark:bg-white/[0.08] text-slate-500 dark:text-zinc-400'
                             }`}
                             title={`占全书比例约 ${pct}%`}
                           >
@@ -1220,17 +1286,16 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
                         <button
                           onClick={() => handleDeleteChapter(idx)}
-                          className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-500 rounded transition-all"
+                          className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-rose-500 rounded-full transition-all"
                           title="删除章节"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      {/* 章节占比进度指示线 */}
                       <div className="w-full bg-black/5 dark:bg-white/5 h-1 rounded-full overflow-hidden">
                         <div
-                          className="bg-[#07C160]/60 dark:bg-[#07C160]/40 h-full rounded-full transition-all"
+                          className="bg-emerald-400/60 h-full rounded-full transition-all"
                           style={{ width: `${Math.min(100, Math.max(2, pct))}%` }}
                         />
                       </div>
@@ -1239,11 +1304,10 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                 })}
               </div>
 
-              {/* 底部按钮 */}
-              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/5 dark:border-white/5">
+              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] dark:border-white/[0.08]">
                 <button
                   onClick={() => setStep(1)}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/5 flex items-center space-x-1"
+                  className="ytm-pill-btn px-4 py-2 text-xs font-medium flex items-center space-x-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>{initialBook ? '返回上一步' : '返回重新选择书籍'}</span>
@@ -1253,16 +1317,16 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveToBookshelfOnly}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center space-x-1.5 transition-all shadow-sm"
+                    className="ytm-pill-btn px-4 py-2 text-xs font-semibold flex items-center space-x-1.5 transition-all"
                     title="仅保存此书与已解析章节到我的书架，暂不生成每日排期待办"
                   >
-                    <BookMarked className="w-4 h-4 text-[#07C160]" />
+                    <BookMarked className="w-4 h-4 text-emerald-400" />
                     <span>仅存入书架 (暂不制订排期)</span>
                   </button>
 
                   <button
                     onClick={handlePreviewSchedule}
-                    className="px-6 py-2.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-xs font-semibold text-white shadow-lg shadow-[#07C160]/20 flex items-center space-x-2 transition-all"
+                    className="ytm-cta-primary px-6 py-2.5 text-xs flex items-center space-x-2 transition-all"
                   >
                     <span>下一步：定制阅读节奏</span>
                     <ChevronRight className="w-4 h-4" />
@@ -1272,13 +1336,12 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
             </div>
           )}
 
-          {/* STEP 3: 定制节奏与排期预览 */}
+          {/* STEP 3 */}
           {step === 3 && (
             <div className="space-y-5">
-              {/* 参数设定 */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <label className="text-[11px] text-slate-500 font-medium">计划开始日期</label>
+                <div className="p-3 rounded-2xl ytm-surface space-y-1">
+                  <label className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">计划开始日期</label>
                   <DatePicker
                     value={planStartDate}
                     onChange={(newStart) => {
@@ -1299,69 +1362,69 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <label className="text-[11px] text-slate-500 font-medium">完读目标天数</label>
-                  <div className="flex items-center space-x-2">
-                    <Calendar className="w-4 h-4 text-[#07C160]" />
-                    <select
-                      value={targetDays}
-                      onChange={(e) => {
-                        const days = Number(e.target.value)
-                        setTargetDays(days)
-                        setGeneratedSchedule(
-                          generateReadingSchedule({
-                            chapters,
-                            targetDays: days,
-                            dailyMinutes,
-                            startDate: planStartDate || getTodayDateStr(),
-                            bufferDaysEnabled,
-                          })
-                        )
-                      }}
-                      className="bg-transparent text-xs font-semibold focus:outline-none flex-1"
-                    >
-                      <option value={7}>7 天冲刺速读</option>
-                      <option value={14}>14 天两周精读</option>
-                      <option value={21}>21 天习惯养成</option>
-                      <option value={30}>30 天一个月细读</option>
-                      <option value={60}>60 天大部头长线</option>
-                    </select>
-                  </div>
+                <div className="p-3 rounded-2xl ytm-surface space-y-1.5">
+                  <label className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">完读目标天数</label>
+                  <CustomSelect
+                    size="sm"
+                    className="w-full"
+                    icon={<Calendar className="w-3.5 h-3.5 text-emerald-400" />}
+                    value={targetDays}
+                    onChange={(v) => {
+                      const days = Number(v)
+                      setTargetDays(days)
+                      setGeneratedSchedule(
+                        generateReadingSchedule({
+                          chapters,
+                          targetDays: days,
+                          dailyMinutes,
+                          startDate: planStartDate || getTodayDateStr(),
+                          bufferDaysEnabled,
+                        })
+                      )
+                    }}
+                    options={[
+                      { value: 7, label: '7 天冲刺速读' },
+                      { value: 14, label: '14 天两周精读' },
+                      { value: 21, label: '21 天习惯养成' },
+                      { value: 30, label: '30 天一个月细读' },
+                      { value: 60, label: '60 天大部头长线' },
+                    ]}
+                  />
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <label className="text-[11px] text-slate-500 font-medium">每日阅读专注时段</label>
-                  <div className="flex items-center space-x-2">
-                    <Clock className="w-4 h-4 text-[#07C160]" />
-                    <select
-                      value={dailyMinutes}
-                      onChange={(e) => {
-                        const mins = Number(e.target.value)
-                        setDailyMinutes(mins)
-                        setGeneratedSchedule(
-                          generateReadingSchedule({
-                            chapters,
-                            targetDays,
-                            dailyMinutes: mins,
-                            startDate: planStartDate || getTodayDateStr(),
-                            bufferDaysEnabled,
-                          })
-                        )
-                      }}
-                      className="bg-transparent text-xs font-semibold focus:outline-none flex-1"
-                    >
-                      <option value={15}>15 分钟/天 (微习惯)</option>
-                      <option value={25}>25 分钟/天 (1个番茄钟)</option>
-                      <option value={45}>45 分钟/天 (深度阅读)</option>
-                      <option value={60}>60 分钟/天 (沉浸专研)</option>
-                    </select>
-                  </div>
+                <div className="p-3 rounded-2xl ytm-surface space-y-1.5">
+                  <label className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">每日阅读专注时段</label>
+                  <CustomSelect
+                    size="sm"
+                    className="w-full"
+                    icon={<Clock className="w-3.5 h-3.5 text-emerald-400" />}
+                    value={dailyMinutes}
+                    onChange={(v) => {
+                      const mins = Number(v)
+                      setDailyMinutes(mins)
+                      setGeneratedSchedule(
+                        generateReadingSchedule({
+                          chapters,
+                          targetDays,
+                          dailyMinutes: mins,
+                          startDate: planStartDate || getTodayDateStr(),
+                          bufferDaysEnabled,
+                        })
+                      )
+                    }}
+                    options={[
+                      { value: 15, label: '15 分钟/天 (微习惯)' },
+                      { value: 25, label: '25 分钟/天 (1个番茄钟)' },
+                      { value: 45, label: '45 分钟/天 (深度阅读)' },
+                      { value: 60, label: '60 分钟/天 (沉浸专研)' },
+                    ]}
+                  />
                 </div>
 
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <label className="text-[11px] text-slate-500 font-medium">弹性缓冲机制</label>
+                <div className="p-3 rounded-2xl ytm-surface space-y-1">
+                  <label className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">弹性缓冲机制</label>
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-medium">每周预留缓冲区</span>
+                    <span className="text-xs font-medium text-slate-800 dark:text-zinc-200">每周预留缓冲区</span>
                     <input
                       type="checkbox"
                       checked={bufferDaysEnabled}
@@ -1378,20 +1441,19 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                           })
                         )
                       }}
-                      className="rounded accent-[#07C160] w-4 h-4 cursor-pointer"
+                      className="rounded accent-emerald-500 w-4 h-4 cursor-pointer"
                     />
                   </div>
                 </div>
               </div>
 
-              {/* 生成的每日排期预览 */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-500">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
                   <span>
                     预计总日程: <b>{generatedSchedule.length}</b> 天 · 完读日期:{' '}
                     <b>{generatedSchedule[generatedSchedule.length - 1]?.date || '-'}</b>
                   </span>
-                  <span className="text-[#07C160] font-mono">
+                  <span className="text-emerald-400 font-mono">
                     每天均读约 {Math.round(totalPages / Math.max(1, generatedSchedule.length))} 页
                   </span>
                 </div>
@@ -1400,14 +1462,14 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                   {generatedSchedule.map((item) => (
                     <div
                       key={item.day_index}
-                      className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition-colors ${
+                      className={`p-2.5 rounded-2xl border flex items-center justify-between text-xs transition-colors ${
                         item.is_buffer_day
-                          ? 'bg-amber-500/5 border-amber-500/20 text-amber-800 dark:text-amber-300'
-                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                          ? 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-300'
+                          : 'ytm-surface'
                       }`}
                     >
                       <div className="flex items-center space-x-2.5 min-w-0 flex-1 mr-2">
-                        <span className="font-mono text-[10px] text-slate-400 w-10 shrink-0">
+                        <span className="font-mono text-[10px] text-slate-400 dark:text-zinc-500 w-10 shrink-0">
                           Day {item.day_index}
                         </span>
                         <DatePicker
@@ -1423,7 +1485,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                           className="shrink-0"
                         />
                         <span
-                          className="font-medium text-slate-800 dark:text-slate-200 truncate cursor-default"
+                          className="font-medium text-slate-800 dark:text-zinc-200 truncate cursor-default"
                           title={item.chapter_title}
                         >
                           {item.chapter_title}
@@ -1432,11 +1494,11 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
                       <div className="flex items-center space-x-2.5 shrink-0">
                         {!item.is_buffer_day && (
-                          <span className="font-mono text-[10px] text-[#07C160] bg-[#07C160]/10 px-2 py-0.5 rounded">
+                          <span className="font-mono text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
                             P{item.start_page} ~ P{item.end_page} ({item.page_count}页)
                           </span>
                         )}
-                        <span className="text-[10px] text-slate-400 font-mono">
+                        <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-mono">
                           {item.estimated_minutes}m
                         </span>
                       </div>
@@ -1445,11 +1507,10 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
                 </div>
               </div>
 
-              {/* 底部按钮 */}
-              <div className="pt-3 flex items-center justify-between border-t border-black/5 dark:border-white/5">
+              <div className="pt-3 flex items-center justify-between border-t border-black/[0.06] dark:border-white/[0.08]">
                 <button
                   onClick={() => setStep(2)}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/5 flex items-center space-x-1"
+                  className="ytm-pill-btn px-4 py-2 text-xs font-medium flex items-center space-x-1"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>微调章节目录</span>
@@ -1457,7 +1518,7 @@ export const ReadingPlanModal: React.FC<ReadingPlanModalProps> = ({
 
                 <button
                   onClick={handleConfirmAndSave}
-                  className="px-6 py-2.5 rounded-xl bg-[#07C160] hover:bg-[#06AD56] active:bg-[#059B4D] text-xs font-semibold text-white shadow-lg shadow-[#07C160]/20 flex items-center space-x-2"
+                  className="ytm-cta-primary px-6 py-2.5 text-xs flex items-center space-x-2"
                 >
                   <Check className="w-4 h-4" />
                   <span>确认规划并同步到待办清单</span>

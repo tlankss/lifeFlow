@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTasks: () => ipcRenderer.invoke('db:getTasks'),
   addTask: (task: any) => ipcRenderer.invoke('db:addTask', task),
   addTasks: (tasks: any[]) => ipcRenderer.invoke('db:addTasks', tasks),
+  replaceTasks: (tasks: any[]) => ipcRenderer.invoke('db:replaceTasks', tasks),
   updateTask: (id: string, updates: any) => ipcRenderer.invoke('db:updateTask', id, updates),
   deleteTask: (id: string) => ipcRenderer.invoke('db:deleteTask', id),
   getProjects: () => ipcRenderer.invoke('db:getProjects'),
@@ -24,7 +25,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   testAIConnection: (params: { apiKey: string; baseUrl?: string; model?: string }) =>
     ipcRenderer.invoke('ai:testConnection', params),
   updateTrayTitle: (title: string) => ipcRenderer.send('tray:updateTitle', title),
+  selectSyncFolder: () => ipcRenderer.invoke('sync:selectFolder'),
+  readLocalSyncSnapshot: (folderPath: string) => ipcRenderer.invoke('sync:readLocalSnapshot', folderPath),
+  writeLocalSyncSnapshot: (params: { folderPath: string; content: string }) =>
+    ipcRenderer.invoke('sync:writeLocalSnapshot', params),
   openDevTools: () => ipcRenderer.invoke('app:openDevTools'),
+  getCryptoAccounts: () => ipcRenderer.invoke('invest:getCryptoAccounts'),
+  saveCryptoAccount: (params: any) => ipcRenderer.invoke('invest:saveCryptoAccount', params),
+  deleteCryptoAccount: (id: string) => ipcRenderer.invoke('invest:deleteCryptoAccount', id),
+  syncCryptoAccount: (id: string) => ipcRenderer.invoke('invest:syncCryptoAccount', id),
+  notifyInvestRisk: (params: { title: string; body: string }) => ipcRenderer.invoke('invest:notifyRisk', params),
   onToggleCommandPalette: (callback: () => void) => {
     const subscription = () => callback()
     ipcRenderer.on('action:toggleCommandPalette', subscription)

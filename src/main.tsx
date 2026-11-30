@@ -75,7 +75,7 @@ class ErrorBoundary extends Component<Props, State> {
                 this.setState({ hasError: false, error: null, errorInfo: null })
                 window.location.reload()
               }}
-              className="px-4 py-2 bg-[#07C160] hover:bg-[#06AD56] text-white text-xs font-semibold rounded-xl"
+              className="px-4 py-2 bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold rounded-xl"
             >
               刷新并重新加载
             </button>

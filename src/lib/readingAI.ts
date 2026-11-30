@@ -403,12 +403,15 @@ ${
 export interface ChapterCorrectionInput {
   index: number
   title: string
+  headingHint?: string
   excerpt?: string
+  charCount?: number
 }
 
 export interface ChapterCorrectionResult {
   index: number
   title: string
+  is_continuation?: boolean
 }
 
 /**
@@ -425,44 +428,58 @@ export async function correctBookTOCWithAI(params: {
   const { bookTitle, author, chapters, apiKey, baseUrl, model } = params
   const effectiveKey = apiKey || localStorage.getItem('taskflow_ai_key') || ''
   const effectiveBaseUrl =
-    baseUrl || localStorage.getItem('taskflow_ai_base_url') || 'https://api.deepseek.com/v1'
+    (baseUrl || localStorage.getItem('taskflow_ai_base_url') || 'https://api.deepseek.com/v1').replace(/\/+$/, '')
   const effectiveModel = model || localStorage.getItem('taskflow_ai_model') || 'deepseek-chat'
+  const isLocal = effectiveBaseUrl.includes('localhost') || effectiveBaseUrl.includes('127.0.0.1')
 
-  if (!effectiveKey) {
+  if (!effectiveKey && !isLocal) {
     throw new Error(
-      '未检测到 AI API Key，请在左侧侧边栏点击个人头像 ->「大模型设置」中配置 DeepSeek API Key'
+      '未检测到 AI API Key，请在左侧侧边栏「设置 → AI 大模型」中配置 API Key'
     )
   }
 
-  // 单批次处理函数
+  // 单批次处理函数（带上一批结尾上下文，避免跨批断层）
   const processBatch = async (
-    batch: ChapterCorrectionInput[]
-  ): Promise<{ index: number; title: string }[]> => {
+    batch: ChapterCorrectionInput[],
+    prevContext: ChapterCorrectionResult[]
+  ): Promise<ChapterCorrectionResult[]> => {
     const promptLines = batch.map((c) => {
       let cleanExcerpt = (c.excerpt || '').replace(/\s+/g, ' ').trim()
-      if (cleanExcerpt.length > 80) cleanExcerpt = cleanExcerpt.slice(0, 80) + '...'
-      return `[节点#${c.index}] 原抓取标题: "${c.title}"${cleanExcerpt ? ` | 开篇正文摘录: "${cleanExcerpt}"` : ''}`
+      if (cleanExcerpt.length > 150) cleanExcerpt = cleanExcerpt.slice(0, 150) + '...'
+      const hintPart = c.headingHint ? ` | HTML标题线索: "${c.headingHint}"` : ''
+      const lenPart = c.charCount ? ` | 本节字数≈${c.charCount}` : ''
+      return `[#${c.index}] 原标题: "${c.title}"${hintPart}${lenPart}${cleanExcerpt ? ` | 正文开篇: "${cleanExcerpt}"` : ''}`
     })
+
+    const prevContextText =
+      prevContext.length > 0
+        ? `\n【上一批结尾章节参考（请保持章序与命名风格连贯）】:\n${prevContext
+            .map((p) => `[#${p.index}] ${p.title}`)
+            .join('\n')}\n`
+        : ''
 
     const prompt = `你是一位拥有20年出版审校经验的资深图书编辑专家。
 当前书籍：《${bookTitle}》${author ? `，作者：${author}` : ''}。
-由于电子书切片提取或格式解析原因，目前系统提取到的章节目录存在混乱（例如出现占位词“未知”、纯数字代码如“3”、重复编号或缺少规范书名）。
-当前校准批次：共 ${batch.length} 项（节点序号从 ${batch[0].index} 到 ${batch[batch.length - 1].index}）。
-
-以下是本批次各章节节点、原抓取标题以及对应开篇正文摘要：
+由于电子书（EPUB/PDF）按排版文件切片提取，原本完整的一章常被切分成多个文件，导致目录出现大量重复标题、无意义编号或 "(续)" 刷屏。
+当前校准批次：共 ${batch.length} 项（节点序号 ${batch[0].index} ~ ${batch[batch.length - 1].index}）。
+${prevContextText}
+本批次各切片节点线索：
 ${promptLines.join('\n')}
 
 你的核心任务：
-结合各章开篇正文摘录、全书结构脉络以及公开出版物真实目录知识，为全部这 ${batch.length} 个节点整理并矫正出最规范、优雅的中文书籍目录标题。
+综合「HTML标题线索」「正文开篇内容」「全书真实章节结构」与「上一批结尾参考」，为这 ${batch.length} 个节点生成清晰、可读性强、能准确导航的中文目录标题。
 
-硬性要求：
-1. 必须保持原有节点的数量和序号绝对一致（从序号 ${batch[0].index} 到 ${batch[batch.length - 1].index}，共 ${batch.length} 项）。
-2. 严禁返回“未知”！将无意义占位词（如 "未知"、"3"、"part01"）结合正文开篇还原为真实章节名（例如："第六章 思维之乐"、"第二节 体验的结构"；若为大章中间的正文延续分段，请规范命名为 "第X章 章节名 (续)" 或其包含的子标题）。
-3. 准确识别开篇非正文节点（如 "封面"、"扉页"、"版权信息"、"推荐序"、"前言"、"目录"）与收尾节点（"结语"、"致谢"、"附录"、"参考文献"）。
-4. 必须且仅返回标准合法的 JSON 对象，格式如下：
+硬性准则：
+1. **严格保留全部序号**：必须返回从 ${batch[0].index} 到 ${batch[batch.length - 1].index} 的全部 ${batch.length} 项，序号绝对一致。
+2. **严禁机械刷屏 "(续)"**：绝对不要连续输出多个「第1章 爱情 (续)」！
+   - 若某切片包含 HTML 标题线索或明显的新小节/新议题/新案例，请提炼出具体小节名，格式如：「第1章 爱情 · 多巴胺与热恋期」或「1.2 为什么激情会消退」。
+   - 若该切片确实是同一大章中无小标题的自然分页延续（正文直接从段落中间开始），请根据其开篇正文提炼 4~10 字核心议题作为副标题（如「第1章 爱情 · 大脑奖赏机制的演化」），让读者一眼知道这一节讲什么！
+3. **精准识别前置与后置节点**：如「封面」「扉页」「版权页」「推荐序」「前言」「目录」「后记」「致谢」「参考文献」「附录」等。
+4. **严禁返回"未知"或纯数字**：将 "未知"、"part01"、"3" 等还原为真实语义标题。
+5. **仅返回严格合法的 JSON 对象**：
 {
   "chapters": [
-    { "index": ${batch[0].index}, "title": "规范章节标题" }
+    { "index": ${batch[0].index}, "title": "规范且有信息量的章节标题" }
   ]
 }`
 
@@ -522,13 +539,14 @@ ${promptLines.join('\n')}
   const allResults: ChapterCorrectionResult[] = []
 
   if (chapters.length <= BATCH_SIZE) {
-    const singleRes = await processBatch(chapters)
+    const singleRes = await processBatch(chapters, [])
     allResults.push(...singleRes)
   } else {
     for (let i = 0; i < chapters.length; i += BATCH_SIZE) {
       const batch = chapters.slice(i, i + BATCH_SIZE)
+      const prevContext = allResults.slice(-3)
       try {
-        const batchRes = await processBatch(batch)
+        const batchRes = await processBatch(batch, prevContext)
         allResults.push(...batchRes)
       } catch (err) {
         console.warn(`[readingAI] Batch ${i / BATCH_SIZE + 1} correction failed, falling back:`, err)
@@ -568,24 +586,27 @@ function fallbackParseTOC(text: string): TOCRecognitionResult {
   const chapters: BookChapter[] = []
   let bookTitle = '新录入书籍'
 
-  // 正则匹配: 第x章 xxx 123 或 Chapter 1 xxx 123 或 标题 ... 45
-  const pageRegex = /(?:.*?)\s+(?:第?\s*(\d+)\s*页|[pP](\d+)|\.{2,}\s*(\d+)|(\d+)\s*$)/
+  // 仅匹配行尾页码后缀 (如 " 15", " ... 15", " 第15页", " P15")，完整保留前置章节名
+  const pageSuffixRegex = /(?:\.{2,}\s*(\d+)|\s+(?:第?\s*(\d+)\s*页|[pP](\d+)|(\d+)))\s*$/
   let lastPage = 1
 
   lines.forEach((line, idx) => {
-    if (idx === 0 && !line.match(/\d+$/)) {
+    const looksLikeChapterHeading = /^(?:第\s*[一二三四五六七八九十百千万0-9]+\s*[章节部篇回讲]|Chapter\s*\d+|Part\s*[0-9IVX]+|\d+[\.、\s]+\S)/i.test(
+      line
+    )
+    if (idx === 0 && !line.match(/\d+$/) && !looksLikeChapterHeading) {
       bookTitle = line
       return
     }
 
-    const match = line.match(pageRegex)
+    const match = line.match(pageSuffixRegex)
     let page = 0
     let title = line
 
     if (match) {
       const pageStr = match[1] || match[2] || match[3] || match[4]
       page = parseInt(pageStr, 10)
-      title = line.replace(pageRegex, '').trim().replace(/\.{2,}/g, '').trim()
+      title = line.replace(pageSuffixRegex, '').trim().replace(/\.{2,}/g, '').trim()
     } else {
       page = lastPage + 15
     }
@@ -710,9 +731,10 @@ export function generateReadingSchedule(params: {
       currentChapterPage = endPageToday + 1
     }
 
-    // 根据难度计算预估耗时
+    // 根据章节难度与用户设定的每日目标时长综合估算当日用时
     const difficultyMultiplier = curCh.difficulty === 'hard' ? 1.5 : curCh.difficulty === 'easy' ? 0.9 : 1.1
-    const estMins = Math.max(15, Math.round(pagesToReadToday * difficultyMultiplier))
+    const rawPageMins = Math.round(pagesToReadToday * difficultyMultiplier)
+    const estMins = Math.max(15, Math.round((rawPageMins + dailyMinutes) / 2))
 
     schedule.push({
       day_index: dayCounter,

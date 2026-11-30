@@ -1,202 +1,264 @@
-# TaskFlow — 开发人员与 AI 快速识别全景架构文档
+<div align="center">
 
-本文档专为**人类开发人员 (Developers)** 与 **AI 编码助手 (AI Agents)** 设计，旨在提供代码库结构、进程架构、数据模型、IPC 通信机制、视图状态机及变更规范的唯一权威索引。后续所有功能改动与架构演进需同步更新本文档。
+<img src="public/icon.png" alt="lifeFlow Logo" width="96" />
+
+# lifeFlow
+
+**融合工作执行、深度阅读、体能律动与投资风控的全能生命心流工作台**
+
+[![Version](https://img.shields.io/badge/version-1.0.0-emerald?style=flat-square)](https://github.com/tlankss/lifeFlow)
+[![Electron](https://img.shields.io/badge/Electron-32-47848F?style=flat-square&logo=electron)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-3-06B6D4?style=flat-square&logo=tailwindcss)](https://tailwindcss.com/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey?style=flat-square)]()
+
+</div>
 
 ---
 
 ## 目录 (Table of Contents)
 
 1. [项目概览与技术栈选型](#一-项目概览与技术栈选型)
-2. [进程模型与架构设计](#二-进程模型与架构设计)
-3. [云端后端与鉴权架构 (Supabase BaaS)](#三-云端后端与鉴权架构-supabase-baas)
-4. [核心用户流程与状态机 (User Journey Flow)](#四-核心用户流程与状态机-user-journey-flow)
-5. [代码目录与模块映射表 (Sitemap)](#五-代码目录与模块映射表-sitemap)
-6. [IPC 事件通讯注册表 (IPC Registry)](#六-ipc-事件通讯注册表-ipc-registry)
-7. [数据模型与 Schema 规范 (Data Schemas)](#七-数据模型与-schema-规范-data-schemas)
-8. [AI 与开发人员二次开发规范](#八-ai-与开发人员二次开发规范)
+2. [核心功能模块](#二-核心功能模块)
+3. [进程模型与架构设计](#三-进程模型与架构设计)
+4. [代码目录与模块映射表 (Sitemap)](#四-代码目录与模块映射表-sitemap)
+5. [IPC 事件通讯注册表 (IPC Registry)](#五-ipc-事件通讯注册表-ipc-registry)
+6. [视觉规范与 Apple Design 主题系统](#六-视觉规范与-apple-design-主题系统)
+7. [快速开始与环境配置](#七-快速开始与环境配置)
+8. [安全与隐私设计](#八-安全与隐私设计)
 
 ---
 
 ## 一、 项目概览与技术栈选型
 
-* **项目名称**: TaskFlow
-* **核心定位**: 白领专属 AI 监督与周报型 Mac 桌面任务管理工具 (Local-First + 云端同步)
-* **应用类型**: macOS 原生体验 Desktop App (Frameless + Glassmorphism Vibrancy)
+* **项目名称**: `lifeFlow`
+* **核心定位**: 融合工作执行、深度阅读、体能律动与投资风控的全能生命心流工作台（Local-First，支持本地文件夹快照与可选 Supabase 云端同步）
+* **应用类型**: macOS / Windows 桌面端原生体验应用（Frameless + Glassmorphism Vibrancy + 场景氛围光）
 * **核心技术栈**:
-  * **主框架**: Electron 32 (Node.js 运行时 + Chromium 渲染器)
-  * **构建工具**: Vite 5 + `vite-plugin-electron` (支持 ESM 与 HMR 热更新)
-  * **前端 UI**: React 18 + TypeScript + Tailwind CSS 3 + Lucide Icons
-  * **云端 BaaS / 鉴权**: Supabase (`@supabase/supabase-js` - Postgres + Auth + RLS 行级安全)
-  * **动画与微交互**: Framer Motion + `canvas-confetti` (完成粒子特效)
-  * **本地数据持久化**: Node 异步文件引擎与本地数据库 (`electron/db.ts` $\rightarrow$ `taskflow_data.json`)
+  * **主框架**: Electron 32（Node.js 运行时 + Chromium 渲染器）
+  * **构建工具**: Vite 5 + `vite-plugin-electron`（支持 ESM 与 HMR 热更新）
+  * **前端 UI**: React 18 + TypeScript 5 + Tailwind CSS 3 + Lucide Icons
+  * **动效与交互**: 原生 CSS Apple Spring 物理动效系统 + `canvas-confetti`（完成粒子特效）
+  * **文档与阅读引擎**: `pdfjs-dist`（PDF 渲染）+ `jszip`（EPUB 解析）
+  * **云端 BaaS / 鉴权（可选）**: Supabase（`@supabase/supabase-js` - Postgres + Auth + RLS）
+  * **本地数据持久化**: Node 异步 JSON 存储引擎（`electron/db.ts` -> `userData/taskflow_data.json`）与 Electron `safeStorage`（macOS Keychain 加密存储）
 
 ---
 
-## 二、 进程模型与架构设计
+## 二、 核心功能模块
+
+lifeFlow 采用 **Core OS + 插件化模块注册中心（`src/modules/registry.ts`）** 架构，所有业务模块遵循统一契约 `TaskFlowModuleDefinition`（`src/modules/contract.ts`），支持按需装配与数据切片备份。
+
+### 1. 核心待办与日程执行（Core OS）
+* **多视图切换**: 今天聚焦、待整理收件箱（Inbox Triage）、周/月日程表（`CalendarView`）、看板（`KanbanView`）、四象限矩阵（`MatrixView`）、归档记录（`CompletedArchiveView`）
+* **AI 赋能**: 智能任务解析排期（`TodayAIPlannerModal`）、任务拆解（`SmartBreakdownModal`）、周期战报生成（`AIReportModal`）
+* **全局效率工具**: `Cmd/Ctrl + K` 命令面板（`CommandPalette`）、顶部菜单栏专注计时器（`FocusTimerBar`）
+
+### 2. 阅读与书库（`reading`）
+* 内置本地 EPUB / PDF 阅读器，支持目录、高亮批注、羊皮纸日间 / 深夜黑夜间阅读主题切换
+* 阅读进度追踪、在读书目管理与阅读任务联动
+
+### 3. 跑步与体能（`running`）
+* 周跑量目标环与进度追踪（10k / 15k / 20k / 30k）
+* 科学训练课表一键排期，自动同步至「今天」与全局日历
+* 单次跑步记录（距离、配速、消耗热量）与每日跑量分布柱状图
+
+### 4. 投资风控（`invest`）
+* **每日盈亏复盘**: 10 秒快速录入盈亏金额、情绪标签、亏损归因与市场分类，配合日历热力图直观呈现
+* **币圈只读 API 自动同步**: 支持 Binance / OKX / Bybit 只读 API，定时拉取账户权益快照并计算当日浮动盈亏
+* **风控熔断自动化**: 触发单日亏损红线或连续亏损警戒天数时，自动推送桌面系统通知（`invest:notifyRisk`）并生成冷静期复盘任务
+* **密钥安全**: API Key / Secret / Passphrase 仅通过 Electron `safeStorage` 加密保存在本机 `userData/crypto_api_accounts.json`，绝不硬编码或写入环境变量
+
+### 5. 成果与洞察（`analytics`）
+* 通过 `collectAnalyticsContributions()` 动态聚合各已启用模块的统计指标，实现零硬编码扩展
+
+---
+
+## 三、 进程模型与架构设计
 
 ```mermaid
 graph TD
-    subgraph Cloud Backend [Supabase 云端 BaaS]
-        SupaAuth[Supabase Auth - 邮箱/密码]
-        SupaDB[(Postgres - public.tasks 表 + RLS)]
+    subgraph CloudAndExternal [外部服务与云端（可选）]
+        Supa[Supabase BaaS - Auth / Postgres]
+        LLM[AI 大模型 - DeepSeek / Qwen / Kimi / OpenAI / Ollama]
+        CEX[交易所只读 API - Binance / OKX / Bybit]
     end
 
-    subgraph Electron Main Process [主进程 (Node.js Context)]
-        Main[main.ts - 窗口与生命周期]
-        DB[db.ts - 本地 JSON/SQLite 存储引擎]
-        Tray[Tray - macOS 顶部菜单栏]
-        Shortcut[globalShortcut - Opt+Space 唤起]
-        AI[AI Engine - 职场角色感知的周报生成 IPC]
+    subgraph ElectronMain [Electron 主进程]
+        Main[main.ts - 窗口 / Tray / 快捷键 / 通知 / IPC]
+        DB[db.ts - 本地 JSON 引擎]
+        CryptoSync[cryptoSync.ts - safeStorage 加密与权益拉取]
     end
 
-    subgraph Preload Bridge [隔离桥接层]
-        Preload[preload.ts - contextBridge API]
+    subgraph PreloadBridge [隔离桥接层]
+        Preload[preload.ts - contextBridge window.electronAPI]
     end
 
-    subgraph Renderer Process [渲染进程 (Chromium Context)]
+    subgraph Renderer [渲染进程 React 18]
         App[App.tsx - 全局状态机与路由]
-        Sidebar[Sidebar.tsx - 视角导航与用户底栏]
-        SyncEngine[src/lib/supabase.ts - 认证与双向防抖同步]
-        
-        subgraph View Components [视图组件层]
-            ListView[TaskItem.tsx - 极简列表 + 一键流转 Today]
-            KanbanView[KanbanView.tsx - 3列看板]
-            MatrixView[MatrixView.tsx - 四象限矩阵]
-            CalendarView[CalendarView.tsx - 月历网格]
-            AnalyticsView[AnalyticsView.tsx - 生产力看板]
-            CompletedView[CompletedArchiveView.tsx - 已完成归档战报]
-        end
-
-        subgraph Overlay Modals & User Module [模态弹窗与用户模块层]
-            TaskModal[TaskModal.tsx - 任务新建/编辑 + 日期预设]
-            AIReportModal[AIReportModal.tsx - AI周报生成器]
-            CommandPalette[CommandPalette.tsx - Cmd+K 命令面板]
-            FocusTimer[FocusTimerBar.tsx - 专注监督条]
-            UserProfileModal[UserProfileModal.tsx - 登录/注册/云端双向同步/勋章]
-            UserAvatarButton[UserAvatarButton.tsx - 侧边栏用户卡片]
-        end
+        Registry[modules/registry.ts - 模块注册中心]
+        UI[通用组件 - CustomSelect / DatePicker / NumberStepper]
+        AIConfig[services/aiConfig.ts - 多厂商 AI 配置]
     end
 
-    SyncEngine <-->|HTTPS REST| SupaAuth
-    SyncEngine <-->|增量 Upsert / Pull 防抖同步| SupaDB
-    Main <-->|IPC Handlers| Preload
-    Preload <-->|window.electronAPI| App
-    Main -->|FileSystem| DB
-    Main -->|Tray Title Update| Tray
+    Renderer <--> Preload <--> ElectronMain
+    Main --> LLM
+    CryptoSync --> CEX
+    App -.-> Supa
 ```
 
 ---
 
-## 三、 云端后端与鉴权架构 (Supabase BaaS)
+## 四、 代码目录与模块映射表 (Sitemap)
 
-### 1. 架构原则：Local-First (本地优先)
-* 离线可用：无论网络断开还是弱网，用户创建、勾选、删除任务均直接在本地完成（毫秒级）。
-* 后台静默防抖同步（3秒）：用户完成、新建、流转任务后，自动静默同步至 Supabase 云端 `tasks` 表。
-
----
-
-## 四、 核心用户流程与状态机 (User Journey Flow)
-
-### 1. 晨间开工与任务一键流转
-* **Inbox $\rightarrow$ Today 瞬时流转**：悬浮在任务卡片上，点击 `☀️` 即可直接纳入 Today，点击 `📥` 即可移回 Inbox，无需打开弹窗。
-* **晨间规划条 (Morning Routine)**：当 Today 任务不足 3 项时，顶部自动出现晨间引导条，一键跳转 Inbox 挑选。
-
-### 2. 专注计时与状态机联动
-* 点击任务卡片上的 `Play` 开启计时时，任务状态自动由 `todo` 变更为 `in_progress`；
-* 暂停时恢复为 `todo`；完成时变更为 `completed`；
-* 计时器每秒通过 IPC 同步至 Mac 顶部 Status Bar。
-
----
-
-## 五、 代码目录与模块映射表 (Sitemap)
-
-| 文件路径 | 进程层级 | 核心职责与功能描述 | AI 识别标签 |
-| :--- | :--- | :--- | :--- |
-| `src/lib/supabase.ts` | Renderer | Supabase 认证客户端：提供 `signUpWithEmail`、`signInWithEmail`、`syncTasksWithCloud` 等方法 | `#Supabase` `#Auth` `#SyncEngine` |
-| `src/components/TaskItem.tsx` | Renderer | 单个任务卡片：支持一键纳入 Today、开启专注、推进中状态展示与动效 | `#TaskCard` `#TaskItem` `#TodayToggle` |
-| `electron/main.ts` | Main Process | 主窗口创建、毛玻璃效果、全局快捷键绑定、Tray 菜单栏常驻、支持 UserRole 的 AI 周报生成 | `#MainProcess` `#Electron` `#Window` `#Tray` |
-| `electron/preload.ts` | Preload Bridge | 使用 `contextBridge.exposeInMainWorld` 暴露安全 API `window.electronAPI` | `#Preload` `#ContextBridge` `#IPC` |
-| `electron/db.ts` | Main Process | 本地持久化引擎：管理任务、项目、用户配置 `userProfile` | `#Database` `#Storage` `#UserProfile` |
-| `src/components/UserProfileModal.tsx` | Renderer | 个人中心模态框：支持 Supabase 真实邮箱注册/登录、明文/密文 Key 查看、云端双向同步 | `#UserProfileModal` `#CloudSync` `#AuthModal` |
-| `src/components/UserAvatarButton.tsx` | Renderer | 侧边栏底部常驻用户卡片（显示联机状态、头像、角色头衔） | `#UserAvatar` `#SidebarBottom` |
-| `src/components/TaskModal.tsx` | Renderer | 任务创建/编辑模态弹窗，包含【任务存储归属 (Inbox/Today/指定日期)】、日期预设 | `#TaskModal` `#Form` `#DatePicker` |
-| `src/components/CalendarView.tsx` | Renderer | 月历网格视图，按 `due_date` 归类任务并根据项目色块标记，支持点击日期排期 | `#CalendarView` `#MonthGrid` |
-| `src/components/KanbanView.tsx` | Renderer | 3 列式看板视图 (To Do / In Progress / Completed) | `#KanbanView` `#KanbanBoard` |
-| `src/components/MatrixView.tsx` | Renderer | 4 象限 Eisenhower 矩阵视图 (P1 紧急重要 -> P4 低优) | `#EisenhowerMatrix` `#QuadView` |
-| `src/components/AnalyticsView.tsx` | Renderer | 生产力数据看板，统计专注总用时、完成交付率、项目消耗占比及状态评估 | `#Analytics` `#ProductivityDashboard` |
-| `src/components/CompletedArchiveView.tsx` | Renderer | 已完成任务专属归档战报，按【今天/昨天/更早】时间线沉淀成果 | `#ArchiveView` `#CompletedTasks` |
-| `src/components/AIReportModal.tsx` | Renderer | AI 智能周报总结弹窗，感知岗位头衔生成专属职场汇报 | `#AIWeeklyReport` `#RoleTitleAI` |
-
----
-
-## 六、 IPC 事件通讯注册表 (IPC Registry)
-
-| Channel / 方法名 | 传输方向 | 传递参数 | 返回数据 | 业务功能 |
-| :--- | :--- | :--- | :--- | :--- |
-| `db:getTasks` | Renderer $\rightarrow$ Main | 无 | `Promise<Task[]>` | 获取全量本地任务列表 |
-| `db:addTask` | Renderer $\rightarrow$ Main | `Partial<Task>` | `Promise<Task>` | 创建并保存新任务到本地数据库 |
-| `db:updateTask` | Renderer $\rightarrow$ Main | `id: string, updates: Partial<Task>` | `Promise<Task \| null>` | 修改指定 ID 任务属性或状态 |
-| `db:deleteTask` | Renderer $\rightarrow$ Main | `id: string` | `Promise<boolean>` | 删除指定 ID 任务 |
-| `db:getUserProfile` | Renderer $\rightarrow$ Main | 无 | `Promise<UserProfile>` | 获取当前用户个人资料与职场头衔 |
-| `db:updateUserProfile`| Renderer $\rightarrow$ Main | `Partial<UserProfile>` | `Promise<UserProfile>` | 更新用户资料（昵称、角色头衔、云同步配置） |
-| `db:getUserStats` | Renderer $\rightarrow$ Main | 无 | `Promise<UserStats>` | 获取用户打卡天数、专注时长与已解锁勋章 |
-| `ai:generateWeeklyReport` | Renderer $\rightarrow$ Main | `{ apiKey?, baseUrl?, tasks, userRole? }` | `Promise<string>` | 感知岗位头衔，生成专业 Markdown 职场周报 |
-| `tray:updateTitle` | Renderer $\rightarrow$ Main (Send) | `title: string` | `void` | 实时更新 macOS 顶部菜单栏图标后文案 |
-
----
-
-## 七、 数据模型与 Schema 规范 (Data Schemas)
-
-### 1. UserProfile 数据模型 (`UserProfile`)
-```typescript
-export interface UserProfile {
-  id: string                   // 用户 UUID
-  name: string                 // 姓名 / 昵称
-  email: string                // 登录邮箱
-  avatar_url?: string          // 头像 URL / Base64
-  role_title: string           // 职场角色头衔 (例如: 高级产品专家 / 技术架构师)
-  plan: 'free' | 'pro' | 'team'// 账户方案类型
-  sync_enabled: boolean        // 是否开启多设备云端自动同步
-  last_synced_at?: string      // 上次成功云同步 ISO 时间戳
-}
+```text
+lifeFlow/
+├── electron/
+│   ├── main.ts                  # 主进程入口：窗口管理、Tray、快捷键、AI 与系统 IPC
+│   ├── preload.ts               # 预加载桥接脚本：暴露 window.electronAPI
+│   ├── db.ts                    # 本地数据持久化引擎
+│   └── cryptoSync.ts            # 币圈只读 API 对接与 safeStorage 密钥加密存储
+├── src/
+│   ├── modules/
+│   │   ├── contract.ts          # 模块扩展契约 (TaskFlowModuleDefinition / ModuleContext)
+│   │   ├── registry.ts          # 全局模块注册表 (reading / running / invest / analytics)
+│   │   ├── reading/             # 阅读与书库模块
+│   │   ├── running/             # 跑步与体能模块
+│   │   ├── invest/              # 投资风控模块 (manifest / storage)
+│   │   └── analytics/           # 成果与洞察模块
+│   ├── components/
+│   │   ├── invest/              # InvestView, InvestLogModal, CryptoApiModal
+│   │   ├── reading/             # 书库与 EPUB/PDF 阅读器组件
+│   │   ├── running/             # RunningView 等体能组件
+│   │   ├── settings/            # AISettingsTab 等设置页标签
+│   │   ├── CustomSelect.tsx     # 统一胶囊下拉选择器（禁止原生 <select>）
+│   │   ├── DatePicker.tsx       # 统一自定义日期选择器（禁止原生 <input type="date">）
+│   │   ├── NumberStepper.tsx    # 统一数字步进器（全局隐藏原生 number spinner）
+│   │   ├── DurationPicker.tsx   # 时长选择器
+│   │   ├── Sidebar.tsx          # 侧边导航栏与模块入口
+│   │   └── ...                  # TaskItem, TaskModal, CalendarView, CommandPalette 等
+│   ├── services/
+│   │   └── aiConfig.ts          # AI 配置管理与预设厂商端点（支持 env fallback）
+│   ├── types.ts                 # 全局 TypeScript 类型定义
+│   ├── index.css                # 全局样式、玻璃拟态、Apple Spring 动效与氛围光
+│   └── App.tsx                  # 应用根组件与全局状态协调
+├── .env.example                 # 环境变量配置模板
+├── tailwind.config.js           # Tailwind 颜色、字体、阴影与关键帧配置
+└── package.json                 # 构建脚本与 Electron Builder 打包配置
 ```
 
 ---
 
-## 八、 微信绿色主题色与深浅模式系统 (WeChat Theme & Dark/Light Mode)
+## 五、 IPC 事件通讯注册表 (IPC Registry)
+
+| 通道名称 | 方向 | 职责说明 |
+| :--- | :--- | :--- |
+| `db:getTasks` / `db:addTask` / `db:addTasks` / `db:replaceTasks` / `db:updateTask` / `db:deleteTask` | Renderer <-> Main | 任务 CRUD 与批量替换 |
+| `db:getProjects` / `db:getSettings` / `db:updateSettings` | Renderer <-> Main | 项目分类与全局设置读写 |
+| `db:getUserProfile` / `db:updateUserProfile` / `db:getUserStats` | Renderer <-> Main | 用户资料与统计信息 |
+| `db:getAuthData` / `db:saveAuthData` / `db:clearAuthData` | Renderer <-> Main | Supabase 会话数据本地持久化 |
+| `ai:generateWeeklyReport` / `ai:breakdownTask` / `ai:smartParseTasks` / `ai:testConnection` | Renderer <-> Main | 大模型周报生成、任务拆解、智能排期与连通性测试 |
+| `sync:selectFolder` / `sync:readLocalSnapshot` / `sync:writeLocalSnapshot` | Renderer <-> Main | 本地同步文件夹选择与快照读写 |
+| `invest:getCryptoAccounts` / `invest:saveCryptoAccount` / `invest:deleteCryptoAccount` / `invest:syncCryptoAccount` | Renderer <-> Main | 币圈只读账户增删查与权益同步 |
+| `invest:notifyRisk` | Renderer -> Main | 触发桌面端风控熔断系统通知 |
+| `tray:updateTitle` | Renderer -> Main | 更新 macOS 顶部菜单栏标题（专注倒计时等） |
+| `action:toggleCommandPalette` | Main -> Renderer | 全局快捷键唤起命令面板 |
+
+---
+
+## 六、 视觉规范与 Apple Design 主题系统
+
+lifeFlow 已彻底告别早期设计风格，全面采用 **Apple Design 流体动效 + 极简磨砂玻璃 + 动态场景氛围光** 视觉体系：
 
 ### 1. 颜色规范 (Color Tokens)
-TaskFlow 采用**微信经典主题色系**，深度适配 macOS 原生毛玻璃背景与视窗层级：
-* **主品牌色 (WeChat Green)**: `#07C160` (主按钮、活动导航条目、Checkbox选中态、高光指标)
-* **绿色悬停态 (Hover)**: `#06AD56`
-* **绿色激活态 (Active)**: `#059B4D`
-* **绿色高亮微光 (Soft Glow)**: `rgba(7, 193, 96, 0.12)` 或 `bg-[#07C160]/15`
-* **浅色模式背景 (Light Background)**:
-  * 页面主底色: `#EDEDED` (微信 Mac 客户端标准底色)
-  * 内容区表面: `#F7F7F7`
-  * 侧边栏底色: `#F5F5F5`
-  * 任务卡片/弹窗背景: `#FFFFFF`
-  * 主文字 / 次级文字: `#191919` / `#7F7F7F`
-* **深色模式背景 (Dark Background)**:
-  * 页面主底色: `#111111`
-  * 内容区表面: `#141414`
-  * 侧边栏底色: `#181818`
-  * 任务卡片/弹窗背景: `#1E1E1E`
-  * 主文字 / 次级文字: `#EDEDED` / `#8D8D8D`
+定义于 `tailwind.config.js` 与 `src/index.css`：
+* **品牌主强调色 (Emerald Accent)**:
+  * 主色：`#10B981` / 悬停：`#059669` / 激活：`#047857` / 柔光：`rgba(16, 185, 129, 0.14)`
+* **浅色模式 (Light Mode)**:
+  * 页面主底色：`#F4F5F8` | 侧边栏：`#F5F5F7` | 卡片/弹窗：`#FFFFFF`
+  * 文字：`#0F172A`（主）/ `#64748B`（次）| 边框：`rgba(0, 0, 0, 0.07)`
+* **深色模式 (Dark Mode)**:
+  * 页面主底色：`#030303` | 侧边栏：`#09090B` | 卡片：`#121215`
+  * 文字：`#FFFFFF`（主）/ `rgba(255, 255, 255, 0.58)`（次）| 边框：`rgba(255, 255, 255, 0.08)`
 
-### 2. 深浅模式切换架构
-* **存储介质**: `localStorage.getItem('taskflow_theme')`，可选值为 `'light' | 'dark' | 'system'`（默认跟随系统）。
-* **DOM 响应**: 通过在 `document.documentElement` (`<html>`) 增删 `dark` 类名，配合 Tailwind `darkMode: 'class'` 实现全应用瞬时响应。
-* **快速入口**:
-  1. 顶部 Header 快捷切换按钮（太阳 / 月亮 / 屏幕图标快速轮转）。
-  2. 个人中心设置弹窗（包含“浅色模式 / 深色模式 / 跟随系统”三组一键选择）。
+### 2. 深浅模式与场景氛围光 (Ambient Glow)
+* **存储与响应**: 通过 `localStorage.getItem('taskflow_theme')`（支持 `light` / `dark` / `system`），实时在 `<html>` 切换 `dark` 类。
+* **场景氛围光（深色模式 `.ytm-ambient-glow`）**: 根据当前所在功能区动态切换背景径向氛围光：
+  * 工作执行（`.mood-work`）：翡翠绿 + 钴蓝 + 青碧
+  * 深度阅读（`.mood-reading`）：天蓝 + 紫罗兰 + 冰蓝
+  * 跑步体能（`.mood-running`）：活力橙 + 玫红 + 琥珀
+  * 投资风控（`.mood-invest`）：绯红 + 紫红 + 暖橙
+
+### 3. 统一控件与动效规范
+* **统一基础控件**: 全应用禁用浏览器原生 `<select>`、`<input type="date">` 与 `input[type="number"]` 上下箭头，统一使用 `CustomSelect`、`DatePicker`、`NumberStepper`。
+* **Apple Spring 动效**: 统一采用 `cubic-bezier(0.16, 1, 0.3, 1)` 等弹性缓动曲线（`.apple-press`、`animate-apple-spring-in`、`animate-apple-popover-in` 等）。
 
 ---
 
-## 九、 AI 与开发人员二次开发规范
+## 七、 快速开始与环境配置
 
-1. **环境配置规范**: 在根目录 `.env` 或应用 UI 设置中维护 `VITE_SUPABASE_URL` 与 `VITE_SUPABASE_ANON_KEY`。客户端仅使用 Publishable / Anon Key。
-2. **防抖同步规范**: 对任务的频繁变动（如连续切换勾选），统一使用 `triggerDebouncedCloudSync` 进行 3 秒防抖处理，避免对 Supabase 发起高频请求。
-3. **颜色样式规范**: 界面主动作、确认按钮、勾选状态请统一复用 `wechat.green` (`#07C160`) 与对应 Hover/Active 色，避免引入非微信主题体系的色彩杂质。
-4. **代码变更关联文档更新**: 任何对云端表结构、本地 Schema、主题系统或 IPC 接口的改动，**必须同步修改 README.md 本文档**。
+### 1. 安装依赖
 
+```bash
+git clone https://github.com/tlankss/lifeFlow.git
+cd lifeFlow
+npm install
+```
+
+### 2. 配置环境变量
+
+```bash
+cp .env.example .env
+```
+
+按需编辑 `.env`（所有敏感参数均已外置，禁止硬编码在代码中）：
+
+```env
+# Supabase 云同步（可选）
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+
+# 投资风控默认参数（也可在应用内随时调整）
+VITE_INVEST_DAILY_LOSS_LIMIT=1000
+VITE_INVEST_CONSECUTIVE_LOSS_LIMIT=3
+VITE_INVEST_MONTHLY_LOSS_BUDGET=5000
+VITE_INVEST_DEFAULT_CURRENCY=CNY
+VITE_CRYPTO_SYNC_INTERVAL_MS=1800000
+
+# AI 大模型默认配置（也可在应用内「设置 -> AI 大模型」配置）
+VITE_AI_API_KEY=your-ai-api-key
+VITE_AI_BASE_URL=https://api.deepseek.com/v1
+VITE_AI_MODEL=deepseek-chat
+```
+
+### 3. 本地开发与打包
+
+```bash
+# 开发模式
+npm run dev
+
+# 类型检查与前端构建
+npm run build
+
+# 打包桌面应用
+npm run build:mac:universal   # macOS Universal (arm64 + x64)
+npm run build:mac:arm         # macOS Apple Silicon
+npm run build:mac:intel       # macOS Intel
+npm run build:win             # Windows x64
+```
+
+---
+
+## 八、 安全与隐私设计
+
+* **Local-First 优先**: 所有任务、阅读、跑步与投资复盘数据默认保存在本地，无强制云端依赖。
+* **系统钥匙串加密**: 交易所只读 API 凭证通过 Electron `safeStorage` 加密存储于本机，不上传任何服务器。
+* **AI 密钥直连**: 大模型 API Key 仅保留在本地配置或 `.env` 中，由主进程直连对应服务商接口。
+* **敏感信息隔离**: `.env` 已加入 `.gitignore`，仓库中仅保留 `.env.example` 作为格式参考。
+
+---
+
+<div align="center">
+MIT © <a href="https://github.com/tlankss">tlankss</a>
+</div>

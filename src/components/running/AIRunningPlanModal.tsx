@@ -191,6 +191,7 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                     value={goalType}
                     onChange={(v) => setGoalType(v as any)}
                     options={GOAL_OPTIONS}
+                    className="w-full justify-between"
                   />
                 </div>
 
@@ -202,6 +203,7 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                     value={currentLevel}
                     onChange={(v) => setCurrentLevel(v as any)}
                     options={LEVEL_OPTIONS}
+                    className="w-full justify-between"
                   />
                 </div>
 
@@ -213,6 +215,7 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                     value={targetWeeks}
                     onChange={setTargetWeeks}
                     options={WEEK_OPTIONS}
+                    className="w-full justify-between"
                   />
                 </div>
 
@@ -227,6 +230,7 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                     max={6}
                     step={1}
                     suffix="次/周"
+                    className="w-full rounded-full"
                   />
                 </div>
 
@@ -234,20 +238,29 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-500 dark:text-white/55 mb-1.5">
                     参考轻松跑配速
                   </label>
-                  <input
-                    type="text"
-                    value={currentPace}
-                    onChange={(e) => setCurrentPace(e.target.value)}
-                    placeholder="例如 6'20&quot;"
-                    className="w-full px-3.5 py-2 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.1] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40"
-                  />
+                  <div className="flex items-center justify-between h-[38px] px-3.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.12] focus-within:border-orange-500/50 transition-colors">
+                    <input
+                      type="text"
+                      value={currentPace}
+                      onChange={(e) => setCurrentPace(e.target.value)}
+                      placeholder="6'20&quot;"
+                      className="flex-1 min-w-0 bg-transparent text-xs font-mono font-semibold text-slate-900 dark:text-white focus:outline-none"
+                    />
+                    <span className="text-[11px] font-mono text-slate-400 dark:text-white/40 shrink-0 ml-2 select-none">
+                      min/km
+                    </span>
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 dark:text-white/55 mb-1.5">
                     计划开始日期
                   </label>
-                  <DatePicker value={startDate} onChange={setStartDate} />
+                  <DatePicker
+                    value={startDate}
+                    onChange={setStartDate}
+                    className="w-full justify-between"
+                  />
                 </div>
               </div>
 
@@ -255,7 +268,7 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-500 dark:text-white/55 mb-2">
                   偏好训练日（将优先在这些天排课）
                 </label>
-                <div className="flex items-center flex-wrap gap-2">
+                <div className="grid grid-cols-7 gap-2">
                   {WEEKDAY_CHIPS.map((c) => {
                     const active = preferredWeekdays.includes(c.day)
                     return (
@@ -263,10 +276,10 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                         key={c.day}
                         type="button"
                         onClick={() => toggleWeekday(c.day)}
-                        className={`w-9 h-9 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                        className={`h-9 rounded-full text-xs font-semibold transition-all cursor-pointer apple-press ${
                           active
                             ? 'bg-orange-500 text-white shadow-sm'
-                            : 'bg-black/[0.04] dark:bg-white/[0.06] text-slate-600 dark:text-white/65 hover:bg-black/[0.08]'
+                            : 'bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-slate-600 dark:text-white/65 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
                         }`}
                       >
                         周{c.label}
@@ -277,17 +290,24 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
               </div>
 
               {/* lifeFlow 独有：工作负荷避让 + Things 3 专项 */}
-              <div className="p-4 rounded-2xl bg-orange-500/[0.06] border border-orange-500/20 space-y-2.5">
-                <label className="flex items-start space-x-2.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={avoidBusyDays}
-                    onChange={(e) => setAvoidBusyDays(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded accent-orange-500 cursor-pointer"
-                  />
+              <div className="p-4 rounded-2xl bg-orange-500/[0.06] border border-orange-500/20 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setAvoidBusyDays((v) => !v)}
+                  className="w-full flex items-start space-x-3 text-left cursor-pointer group"
+                >
+                  <div
+                    className={`mt-0.5 w-4 h-4 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+                      avoidBusyDays
+                        ? 'bg-orange-500 text-white'
+                        : 'border border-slate-400/50 dark:border-white/25 bg-transparent'
+                    }`}
+                  >
+                    {avoidBusyDays && <Check className="w-3 h-3 stroke-[3]" />}
+                  </div>
                   <div className="text-xs">
                     <div className="font-semibold text-slate-900 dark:text-white flex items-center space-x-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5 text-orange-500" />
+                      <ShieldAlert className="w-3.5 h-3.5 text-orange-500 shrink-0" />
                       <span>智能避让高压工作日（lifeFlow 日程联动）</span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-white/55 mt-0.5">
@@ -296,19 +316,26 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
                         : '当某天工作任务超过 4 小时时，AI 自动将高强度训练降载为轻量恢复跑'}
                     </p>
                   </div>
-                </label>
+                </button>
 
-                <label className="flex items-center space-x-2.5 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={createThingsProject}
-                    onChange={(e) => setCreateThingsProject(e.target.checked)}
-                    className="w-4 h-4 rounded accent-orange-500 cursor-pointer"
-                  />
+                <button
+                  type="button"
+                  onClick={() => setCreateThingsProject((v) => !v)}
+                  className="w-full flex items-center space-x-3 text-left cursor-pointer pt-1 border-t border-orange-500/10"
+                >
+                  <div
+                    className={`w-4 h-4 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+                      createThingsProject
+                        ? 'bg-orange-500 text-white'
+                        : 'border border-slate-400/50 dark:border-white/25 bg-transparent'
+                    }`}
+                  >
+                    {createThingsProject && <Check className="w-3 h-3 stroke-[3]" />}
+                  </div>
                   <span className="text-xs font-medium text-slate-800 dark:text-white/85">
                     在侧边栏创建「进行中的专项」（带实时圆环进度条 & 按周分阶段）
                   </span>
-                </label>
+                </button>
               </div>
             </>
           ) : (

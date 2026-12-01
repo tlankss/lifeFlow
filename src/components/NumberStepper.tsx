@@ -50,9 +50,9 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
         <Minus className="w-3.5 h-3.5" />
       </button>
 
-      <div className="flex items-center justify-center flex-1 min-w-0 px-1">
+      <div className="flex items-center justify-center flex-1 min-w-0 px-1 gap-1">
         {prefix && (
-          <span className="text-xs font-medium text-[#7A7A7A] dark:text-zinc-400 mr-0.5 select-none">
+          <span className="text-xs font-medium text-[#7A7A7A] dark:text-zinc-400 select-none whitespace-nowrap shrink-0">
             {prefix}
           </span>
         )}
@@ -66,10 +66,10 @@ export const NumberStepper: React.FC<NumberStepperProps> = ({
             const parsed = parseFloat(e.target.value)
             onChange(Number.isNaN(parsed) ? (typeof min === 'number' ? min : 0) : clamp(parsed))
           }}
-          className="w-full bg-transparent text-center text-sm font-semibold tabular-nums text-[#191919] dark:text-white focus:outline-none min-w-[2.5rem]"
+          className="w-10 bg-transparent text-center text-sm font-semibold tabular-nums text-[#191919] dark:text-white focus:outline-none"
         />
         {suffix && (
-          <span className="text-xs font-medium text-[#7A7A7A] dark:text-zinc-400 ml-0.5 select-none">
+          <span className="text-xs font-medium text-[#7A7A7A] dark:text-zinc-400 select-none whitespace-nowrap shrink-0">
             {suffix}
           </span>
         )}

@@ -14,6 +14,8 @@ import {
   Sun,
   TrendingUp,
   RefreshCw,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import { Task, RunningTaskMeta, RunningPlan } from '../../types'
 
@@ -68,6 +70,8 @@ export const RunningView: React.FC<RunningViewProps> = ({
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null)
   const [planSuccessBanner, setPlanSuccessBanner] = useState<string | null>(null)
   const [rescheduleBanner, setRescheduleBanner] = useState<string | null>(null)
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
+  const [showAllPending, setShowAllPending] = useState(false)
 
   const runningTasks = useMemo(
     () => tasks.filter((t) => t.task_type === 'running' && !t.is_deleted),
@@ -513,14 +517,29 @@ export const RunningView: React.FC<RunningViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {pendingRuns.map((task) => {
+            (() => {
+              // 按周 / 阶段分组，默认只展开最近 1 组，避免 24+ 条课表把页面拉得很长
+              const groupsMap = new Map<string, { label: string; items: Task[]; totalKm: number }>()
+              for (const t of pendingRuns) {
+                const key =
+                  t.section_name ||
+                  (t.running_meta?.week_index ? `第 ${t.running_meta.week_index} 周` : '近期训练')
+                if (!groupsMap.has(key)) {
+                  groupsMap.set(key, { label: key, items: [], totalKm: 0 })
+                }
+                const g = groupsMap.get(key)!
+                g.items.push(t)
+                g.totalKm += t.running_meta?.target_distance_km || 0
+              }
+              const groups = Array.from(groupsMap.entries())
+
+              const renderRunCard = (task: Task) => {
                 const meta = task.running_meta
                 const badge = RUN_TYPE_BADGES[meta?.run_type || 'easy'] || RUN_TYPE_BADGES.easy
                 return (
                   <div
                     key={task.id}
-                    className="p-3.5 rounded-2xl bg-black/[0.02] dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] hover:border-orange-500/30 transition-all flex items-center justify-between gap-3"
+                    className="p-3 rounded-2xl bg-black/[0.02] dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.08] hover:border-orange-500/30 transition-all flex items-center justify-between gap-2.5"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center flex-wrap gap-1.5">
@@ -547,7 +566,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
                       <button
                         onClick={() => onToggleToday(task)}
                         title={task.is_today ? '从 Today 移除' : '加入 Today 今日清单'}
-                        className={`p-2 rounded-full border text-xs apple-press transition-all ${
+                        className={`p-1.5 rounded-full border text-xs apple-press transition-all ${
                           task.is_today
                             ? 'bg-amber-500/15 border-amber-500/30 text-amber-500'
                             : 'bg-black/[0.03] dark:bg-white/[0.05] border-black/5 dark:border-white/10 text-slate-400 hover:text-amber-400'
@@ -558,13 +577,13 @@ export const RunningView: React.FC<RunningViewProps> = ({
                       <button
                         onClick={() => onStartTimer(task)}
                         title="启动沉浸专注跑步计时"
-                        className="p-2 rounded-full bg-black/[0.03] dark:bg-white/[0.05] border border-black/5 dark:border-white/10 text-slate-600 dark:text-zinc-300 hover:text-emerald-400 apple-press"
+                        className="p-1.5 rounded-full bg-black/[0.03] dark:bg-white/[0.05] border border-black/5 dark:border-white/10 text-slate-600 dark:text-zinc-300 hover:text-emerald-400 apple-press"
                       >
                         <Play className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => onOpenLogModal(task)}
-                        className="ytm-cta-primary px-3 py-1.5 text-xs apple-press cursor-pointer"
+                        className="ytm-cta-primary px-2.5 py-1 text-[11px] apple-press cursor-pointer"
                       >
                         打卡配速
                       </button>
@@ -577,8 +596,65 @@ export const RunningView: React.FC<RunningViewProps> = ({
                     </div>
                   </div>
                 )
-              })}
-            </div>
+              }
+
+              return (
+                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {groups.length > 1 && (
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-white/45 px-1">
+                      <span>共 {groups.length} 个训练阶段（默认展开当前阶段）</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllPending((v) => !v)}
+                        className="text-orange-500 dark:text-orange-400 hover:underline font-medium cursor-pointer"
+                      >
+                        {showAllPending ? '仅展开当前周' : '全部展开'}
+                      </button>
+                    </div>
+                  )}
+
+                  {groups.map(([key, group], idx) => {
+                    const isExpanded =
+                      showAllPending ||
+                      (key in expandedGroups ? expandedGroups[key] : idx === 0)
+
+                    return (
+                      <div key={key} className="space-y-2">
+                        {groups.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedGroups((prev) => ({ ...prev, [key]: !isExpanded }))
+                            }
+                            className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] hover:bg-black/[0.06] dark:hover:bg-white/[0.07] transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center space-x-2 min-w-0">
+                              {isExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              )}
+                              <span className="text-xs font-bold text-slate-800 dark:text-white truncate">
+                                {group.label}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-mono text-slate-500 dark:text-white/50 shrink-0">
+                              {group.items.length} 课 · {group.totalKm.toFixed(1)} km
+                            </span>
+                          </button>
+                        )}
+
+                        {isExpanded && (
+                          <div className="space-y-2">
+                            {group.items.map(renderRunCard)}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )
+            })()
           )}
         </div>
 
@@ -604,7 +680,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
               {completedRuns.map((run) => {
                 const meta = run.running_meta
                 const km = meta?.actual_distance_km || meta?.target_distance_km || 5

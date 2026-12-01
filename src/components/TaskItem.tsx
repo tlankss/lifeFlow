@@ -299,6 +299,13 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
   const isEffectivelyCompleted = isCompleted || isCompleting
 
+  const initiativeProject = moduleContext?.projects?.find(
+    (p) => p.id === task.project_id && p.kind === 'initiative'
+  )
+  const showInitiativePill = Boolean(
+    initiativeProject && viewContext !== `project-${initiativeProject.id}`
+  )
+
   const domainBadge = renderDomainBadge()
   const displayTitle = domainBadge
     ? task.title.replace(/^[\s\uFEFF\xA0]*[📖🏃📚⚡🔥🎯☕️]\s*/u, '').trim() || task.title
@@ -388,6 +395,26 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
             {!isCompact && (
               <div className="flex items-center space-x-2 mt-1 min-w-0">
+                {showInitiativePill && initiativeProject && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      moduleContext?.navigate('project', initiativeProject.id)
+                    }}
+                    className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-black/[0.04] dark:bg-white/[0.07] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-[10px] font-medium text-slate-600 dark:text-white/75 shrink-0 cursor-pointer transition-colors"
+                    title={`点击查看「${initiativeProject.name}」整体进度`}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: initiativeProject.color }}
+                    />
+                    <span className="truncate max-w-[110px]">
+                      {initiativeProject.name}
+                      {task.section_name ? ` · ${task.section_name}` : ''}
+                    </span>
+                  </button>
+                )}
                 {subtasksTotal > 0 && (
                   <button
                     type="button"

@@ -336,6 +336,7 @@ app.whenReady().then(() => {
   ipcMain.handle('db:updateTask', (_, id, updates) => db.updateTask(id, updates))
   ipcMain.handle('db:deleteTask', (_, id) => db.deleteTask(id))
   ipcMain.handle('db:getProjects', () => db.getProjects())
+  ipcMain.handle('db:saveProjects', (_, projects) => db.saveProjects(projects))
   ipcMain.handle('db:getSettings', () => db.getSettings())
   ipcMain.handle('db:updateSettings', (_, settings) => db.updateSettings(settings))
 

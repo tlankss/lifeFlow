@@ -34,6 +34,13 @@ export interface Project {
   name: string
   color: string
   icon?: string
+  kind?: 'area' | 'initiative'
+  status?: 'active' | 'completed'
+  notes?: string
+  target_date?: string
+  sections?: string[]
+  created_at?: string
+  completed_at?: string
 }
 
 export interface UserProfile {
@@ -268,6 +275,12 @@ class StorageDB {
   }
 
   public getProjects(): Project[] {
+    return this.data.projects
+  }
+
+  public saveProjects(projects: Project[]): Project[] {
+    this.data.projects = projects
+    this.saveData(this.data)
     return this.data.projects
   }
 

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   updateTask: (id: string, updates: any) => ipcRenderer.invoke('db:updateTask', id, updates),
   deleteTask: (id: string) => ipcRenderer.invoke('db:deleteTask', id),
   getProjects: () => ipcRenderer.invoke('db:getProjects'),
+  saveProjects: (projects: any[]) => ipcRenderer.invoke('db:saveProjects', projects),
   getSettings: () => ipcRenderer.invoke('db:getSettings'),
   updateSettings: (settings: any) => ipcRenderer.invoke('db:updateSettings', settings),
   getUserProfile: () => ipcRenderer.invoke('db:getUserProfile'),

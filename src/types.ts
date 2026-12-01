@@ -25,6 +25,7 @@ export interface Task {
   completed_at?: string
   output_notes?: string
   subtasks?: SubTask[]
+  section_name?: string
   task_type?: 'normal' | 'reading' | 'running' | 'invest' | (string & {})
   reading_meta?: ReadingTaskMeta
   running_meta?: RunningTaskMeta
@@ -228,6 +229,15 @@ export interface Project {
   name: string
   color: string
   icon?: string
+  /** Things 3 模型：area = 长期领域分类（默认），initiative = 有明确终点的专项/一件事 */
+  kind?: 'area' | 'initiative'
+  status?: 'active' | 'completed'
+  notes?: string
+  target_date?: string
+  /** Things 3 Heading：专项内的阶段分组名 */
+  sections?: string[]
+  created_at?: string
+  completed_at?: string
 }
 
 export interface UserProfile {
@@ -280,6 +290,7 @@ declare global {
       updateTask: (id: string, updates: Partial<Task>) => Promise<Task | null>
       deleteTask: (id: string) => Promise<boolean>
       getProjects: () => Promise<Project[]>
+      saveProjects: (projects: Project[]) => Promise<Project[]>
       getSettings: () => Promise<any>
       updateSettings: (settings: any) => Promise<any>
       getUserProfile: () => Promise<UserProfile>

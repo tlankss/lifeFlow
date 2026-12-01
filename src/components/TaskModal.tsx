@@ -16,6 +16,7 @@ interface TaskModalProps {
   defaultIsToday?: boolean
   defaultDueDate?: string
   defaultProjectId?: string
+  defaultSectionName?: string
   onOpenAISettings?: () => void
   onOpenSmartBreakdown?: () => void
 }
@@ -29,6 +30,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   defaultIsToday = false,
   defaultDueDate,
   defaultProjectId = 'work',
+  defaultSectionName,
   onOpenAISettings,
   onOpenSmartBreakdown,
 }) => {
@@ -38,6 +40,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [notes, setNotes] = useState('')
   const [priority, setPriority] = useState<Task['priority']>('p2')
   const [projectId, setProjectId] = useState(defaultProjectId)
+  const [sectionName, setSectionName] = useState<string>('')
   const [estimatedMinutes, setEstimatedMinutes] = useState(30)
   const [targetLocation, setTargetLocation] = useState<'inbox' | 'today' | 'date'>('inbox')
   const [dueDate, setDueDate] = useState(new Date().toISOString().split('T')[0])
@@ -129,6 +132,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setNotes(editingTask.notes || '')
       setPriority(editingTask.priority)
       setProjectId(editingTask.project_id || 'work')
+      setSectionName(editingTask.section_name || '')
       setEstimatedMinutes(editingTask.estimated_minutes || 30)
       setTargetLocation(editingTask.is_today ? 'today' : editingTask.due_date ? 'date' : 'inbox')
       setDueDate(editingTask.due_date || todayStr)
@@ -138,6 +142,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setNotes('')
       setPriority('p2')
       setProjectId(defaultProjectId || 'work')
+      setSectionName(defaultSectionName || '')
       setEstimatedMinutes(30)
       setSubtasks([])
       setNewSubtaskTitle('')
@@ -387,6 +392,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       notes: notes.trim(),
       priority,
       project_id: projectId,
+      section_name: sectionName || undefined,
       estimated_minutes: finalCalculatedMinutes,
       is_today: isToday,
       due_date: finalDueDate,
@@ -971,13 +977,18 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-[11px] text-slate-500 dark:text-zinc-400 font-semibold">所属项目</label>
+              <label className="block text-[11px] text-slate-500 dark:text-zinc-400 font-semibold">所属项目 / 专项</label>
               <div className="flex items-center space-x-1.5 flex-wrap gap-y-1.5">
-                {(projects || []).map((p) => (
+                {(projects || [])
+                  .filter((p) => p.status !== 'completed' || p.id === projectId)
+                  .map((p) => (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setProjectId(p.id)}
+                    onClick={() => {
+                      setProjectId(p.id)
+                      setSectionName('')
+                    }}
                     className={`px-2.5 py-1 rounded-full border text-[11px] flex items-center space-x-1.5 transition-all cursor-pointer ${
                       projectId === p.id
                         ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-black font-semibold'
@@ -988,10 +999,44 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: p.color || '#10B981' }}
                     />
-                    <span className="truncate max-w-[96px]">{p.name}</span>
+                    <span className="truncate max-w-[110px]">{p.name}</span>
                   </button>
                 ))}
               </div>
+              {(() => {
+                const selectedProj = (projects || []).find((p) => p.id === projectId)
+                if (!selectedProj?.sections || selectedProj.sections.length === 0) return null
+                return (
+                  <div className="flex items-center space-x-1.5 flex-wrap gap-y-1 pt-1">
+                    <span className="text-[10px] text-slate-400 dark:text-zinc-500">阶段:</span>
+                    <button
+                      type="button"
+                      onClick={() => setSectionName('')}
+                      className={`px-2 py-0.5 rounded-full text-[10px] transition-all cursor-pointer ${
+                        !sectionName
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold'
+                          : 'bg-black/[0.03] dark:bg-white/[0.05] text-slate-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      不分组
+                    </button>
+                    {selectedProj.sections.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setSectionName(sec)}
+                        className={`px-2 py-0.5 rounded-full text-[10px] transition-all cursor-pointer ${
+                          sectionName === sec
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold'
+                            : 'bg-black/[0.03] dark:bg-white/[0.05] text-slate-500 dark:text-zinc-400'
+                        }`}
+                      >
+                        {sec}
+                      </button>
+                    ))}
+                  </div>
+                )
+              })()}
             </div>
           </div>
 

@@ -39,6 +39,8 @@ interface SmartBreakdownModalProps {
   isOpen: boolean
   onClose: () => void
   projects: Project[]
+  defaultProjectId?: string
+  onCreateInitiative?: (name: string) => Project
   onBatchAddTasks: (tasks: Partial<Task>[]) => Promise<void>
 }
 
@@ -87,6 +89,8 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   isOpen,
   onClose,
   projects,
+  defaultProjectId,
+  onCreateInitiative,
   onBatchAddTasks,
 }) => {
   const [inputText, setInputText] = useState('')
@@ -96,7 +100,9 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   const [imagePreview, setImagePreview] = useState<string | null>(null)
   const [imageCompressInfo, setImageCompressInfo] = useState<string | null>(null)
   const [isCompressingImage, setIsCompressingImage] = useState(false)
-  const [selectedProjectId, setSelectedProjectId] = useState('personal')
+  const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId || 'personal')
+  const [saveAsInitiative, setSaveAsInitiative] = useState(false)
+  const [initiativeTitle, setInitiativeTitle] = useState('')
   const [isParsing, setIsParsing] = useState(false)
   const [parsedItems, setParsedItems] = useState<ParsedTaskItem[]>([])
   const [hasParsed, setHasParsed] = useState(false)
@@ -104,6 +110,15 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
   const [parseError, setParseError] = useState<string | null>(null)
   const { backdropProps, isClosing, requestDismiss } = useModalDismiss({ isOpen, onDismiss: onClose, enableEscape: false })
+
+  // Sync defaultProjectId when modal opens
+  useEffect(() => {
+    if (!isOpen) return
+    if (defaultProjectId) {
+      setSelectedProjectId(defaultProjectId)
+      setSaveAsInitiative(false)
+    }
+  }, [isOpen, defaultProjectId])
 
   // Keyboard Shortcuts: Esc to close, Cmd/Ctrl+Enter to parse / submit
   useEffect(() => {
@@ -343,6 +358,16 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
       setParsedItems(formatted)
       setHasParsed(true)
+      const isTargetingInitiative = projects.some(
+        (p) => p.id === selectedProjectId && p.kind === 'initiative'
+      )
+      if (!isTargetingInitiative && onCreateInitiative && formatted.length >= 2) {
+        const firstLine = (inputText.trim().split('\n')[0] || '智能拆解专项').slice(0, 24)
+        setInitiativeTitle(firstLine)
+        setSaveAsInitiative(true)
+      } else {
+        setSaveAsInitiative(false)
+      }
       if (formatted.length > 0) {
         setExpandedIndex(0)
       }
@@ -363,11 +388,17 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
     setIsSubmitting(true)
     try {
+      let targetProjectIdOverride: string | undefined
+      if (saveAsInitiative && onCreateInitiative && initiativeTitle.trim()) {
+        const created = onCreateInitiative(initiativeTitle.trim())
+        targetProjectIdOverride = created.id
+      }
+
       const tasksToCreate: Partial<Task>[] = selectedTasks.map((item) => ({
         title: item.title,
         notes: item.notes || '',
         priority: item.priority || 'p2',
-        project_id: item.project_id || selectedProjectId,
+        project_id: targetProjectIdOverride || item.project_id || selectedProjectId,
         estimated_minutes: item.estimated_minutes || 30,
         due_date: item.due_date,
         is_today: item.is_today ?? false,
@@ -879,11 +910,34 @@ export const SmartBreakdownModal: React.FC<SmartBreakdownModalProps> = ({
 
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between shrink-0 bg-black/[0.02] dark:bg-white/[0.02]">
-          <div className="text-xs text-slate-400 dark:text-zinc-400">
+          <div className="text-xs text-slate-400 dark:text-zinc-400 flex items-center flex-wrap gap-2">
             {hasParsed ? (
-              <span>
-                已勾选 <strong className="text-emerald-400 font-semibold">{selectedCount}</strong> / {parsedItems.length} 项任务即将存入系统
-              </span>
+              <>
+                <span>
+                  已勾选 <strong className="text-emerald-400 font-semibold">{selectedCount}</strong> / {parsedItems.length} 项
+                </span>
+                {onCreateInitiative && !projects.some((p) => p.id === selectedProjectId && p.kind === 'initiative') && (
+                  <label className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveAsInitiative}
+                      onChange={(e) => setSaveAsInitiative(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-emerald-500 cursor-pointer"
+                    />
+                    <span className="font-medium">打包为专项追踪进度</span>
+                    {saveAsInitiative && (
+                      <input
+                        type="text"
+                        value={initiativeTitle}
+                        onChange={(e) => setInitiativeTitle(e.target.value)}
+                        onClick={(e) => e.stopPropagation()}
+                        placeholder="专项名称"
+                        className="ml-1 w-28 px-1.5 py-0.5 rounded bg-white/80 dark:bg-black/30 text-[11px] text-slate-800 dark:text-white focus:outline-none"
+                      />
+                    )}
+                  </label>
+                )}
+              </>
             ) : (
               <span>点击「开始智能拆解」预览任务明细与排期</span>
             )}

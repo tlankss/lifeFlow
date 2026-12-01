@@ -17,17 +17,20 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react'
-import { ViewMode, Project, UserProfile, ModuleId } from '../types'
+import { ViewMode, Project, Task, UserProfile, ModuleId } from '../types'
 import { ModuleContext } from '../modules/contract'
 import { LifeFlowLogo } from './LifeFlowLogo'
 import { getEnabledModuleDefs } from '../modules/registry'
 import { UserAvatarButton } from './UserAvatarButton'
+import { ProjectProgressRing } from './ProjectProgressRing'
 
 interface SidebarProps {
   currentView: ViewMode
   selectedProjectId?: string
   onSelectView: (view: ViewMode, projectId?: string) => void
   projects: Project[]
+  tasks?: Task[]
+  onOpenNewInitiative?: () => void
   onOpenAIReport: () => void
   todayCount: number
   inboxCount: number
@@ -73,6 +76,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   selectedProjectId,
   onSelectView,
   projects,
+  tasks = [],
+  onOpenNewInitiative,
   onOpenAIReport,
   todayCount,
   inboxCount,
@@ -328,29 +333,94 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* ZONE 3: 分类项目 + AI 周期战报 */}
-        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07] space-y-0.5">
+        {/* ZONE 3: Things 3 进行中的专项 + 领域分类 + AI 周期战报 */}
+        <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.07] space-y-1">
+          {/* 进行中的专项 (Things 3 Active Projects) */}
           {!collapsed && (
-            <div className="px-3 py-1">
+            <div className="px-3 py-1 flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-white/40">
-                分类项目
+                进行中的事 ({projects.filter((p) => p.kind === 'initiative' && p.status !== 'completed').length})
+              </span>
+              {onOpenNewInitiative && (
+                <button
+                  onClick={onOpenNewInitiative}
+                  className="text-[10px] font-semibold text-slate-600 dark:text-white/70 hover:text-slate-900 dark:hover:text-white flex items-center space-x-0.5 no-drag cursor-pointer"
+                  title="新建一件专项，拆解步骤并追踪整体进度"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>新建</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {projects
+            .filter((p) => p.kind === 'initiative' && p.status !== 'completed')
+            .map((proj) => {
+              const projTasks = tasks.filter((t) => !t.is_deleted && t.project_id === proj.id)
+              const completed = projTasks.filter((t) => t.status === 'completed').length
+              const total = projTasks.length
+              return (
+                <button
+                  key={proj.id}
+                  onClick={() => onSelectView('project', proj.id)}
+                  className={navItemClass(currentView === 'project' && selectedProjectId === proj.id)}
+                  title={`${proj.name} (${completed}/${total})`}
+                >
+                  <div className="flex items-center space-x-2.5 min-w-0">
+                    <ProjectProgressRing
+                      completed={completed}
+                      total={total}
+                      color={proj.color}
+                      size={14}
+                    />
+                    {!collapsed && <span className="truncate">{proj.name}</span>}
+                  </div>
+                  {!collapsed && total > 0 && (
+                    <span className="text-[10px] font-mono text-slate-400 dark:text-white/45 tabular-nums shrink-0">
+                      {completed}/{total}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+
+          {!collapsed &&
+            projects.filter((p) => p.kind === 'initiative' && p.status !== 'completed').length === 0 &&
+            onOpenNewInitiative && (
+              <button
+                onClick={onOpenNewInitiative}
+                className="w-full px-3 py-1.5 rounded-xl border border-dashed border-black/10 dark:border-white/12 text-[11px] text-slate-400 dark:text-white/45 hover:text-slate-800 dark:hover:text-white flex items-center justify-center space-x-1 apple-press-subtle no-drag cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>新建专项追踪进度</span>
+              </button>
+            )}
+
+          {/* 长期领域分类 (Areas) */}
+          {!collapsed && (
+            <div className="px-3 pt-2 pb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-white/40">
+                领域分类
               </span>
             </div>
           )}
 
-          {projects.map((proj) => (
-            <button
-              key={proj.id}
-              onClick={() => onSelectView('project', proj.id)}
-              className={navItemClass(currentView === 'project' && selectedProjectId === proj.id)}
-              title={proj.name}
-            >
-              <div className="flex items-center space-x-2.5 truncate">
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: proj.color }} />
-                {!collapsed && <span className="truncate">{proj.name}</span>}
-              </div>
-            </button>
-          ))}
+          {projects
+            .filter((p) => p.kind !== 'initiative')
+            .map((proj) => (
+              <button
+                key={proj.id}
+                onClick={() => onSelectView('project', proj.id)}
+                className={navItemClass(currentView === 'project' && selectedProjectId === proj.id)}
+                title={proj.name}
+              >
+                <div className="flex items-center space-x-2.5 truncate">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: proj.color }} />
+                  {!collapsed && <span className="truncate">{proj.name}</span>}
+                </div>
+              </button>
+            ))}
 
           <div className="pt-1.5">
             <button

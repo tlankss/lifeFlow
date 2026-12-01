@@ -3,6 +3,8 @@ import { Plus, Sun, Moon, Monitor, Sparkles, Search, LayoutList, AlignJustify, K
 import { Sidebar } from './components/Sidebar'
 import { TaskItem } from './components/TaskItem'
 import { TaskModal } from './components/TaskModal'
+import { InitiativeModal } from './components/InitiativeModal'
+import { ProjectDetailView } from './components/ProjectDetailView'
 import { SmartBreakdownModal } from './components/SmartBreakdownModal'
 import { AIReportModal } from './components/AIReportModal'
 import { FocusTimerBar } from './components/FocusTimerBar'
@@ -175,6 +177,9 @@ export const App: React.FC = () => {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false)
   const [editingTask, setEditingTask] = useState<Task | null>(null)
   const [targetDateForNewTask, setTargetDateForNewTask] = useState<string | undefined>()
+  const [taskModalDefaultSectionName, setTaskModalDefaultSectionName] = useState<string | undefined>()
+  const [isInitiativeModalOpen, setIsInitiativeModalOpen] = useState(false)
+  const [editingInitiative, setEditingInitiative] = useState<Project | null>(null)
 
   const [isAIReportOpen, setIsAIReportOpen] = useState(false)
   const [isSmartBreakdownOpen, setIsSmartBreakdownOpen] = useState(false)
@@ -186,6 +191,102 @@ export const App: React.FC = () => {
   const [userProfileTab, setUserProfileTab] = useState<SettingsTabId>('sync')
   const [cloudUser, setCloudUser] = useState<any | null>(null)
   const [syncConfig, setSyncConfig] = useState<LocalSyncConfig>(() => loadLocalSyncConfig())
+
+  const persistProjects = async (nextProjects: Project[]) => {
+    setProjects(nextProjects)
+    if (window.electronAPI?.saveProjects) {
+      await window.electronAPI.saveProjects(nextProjects)
+    } else {
+      localStorage.setItem(WEB_PROJECTS_STORAGE_KEY, JSON.stringify(nextProjects))
+    }
+  }
+
+  const handleSaveInitiative = async (savedProj: Project) => {
+    const exists = projects.some((p) => p.id === savedProj.id)
+    const next = exists
+      ? projects.map((p) => (p.id === savedProj.id ? savedProj : p))
+      : [...projects, savedProj]
+    await persistProjects(next)
+    setCurrentView('project')
+    setSelectedProjectId(savedProj.id)
+  }
+
+  const handleToggleCompleteInitiative = async (proj: Project) => {
+    const isCompleting = proj.status !== 'completed'
+    const updated: Project = {
+      ...proj,
+      status: isCompleting ? 'completed' : 'active',
+      completed_at: isCompleting ? new Date().toISOString() : undefined,
+    }
+    await persistProjects(projects.map((p) => (p.id === proj.id ? updated : p)))
+    if (isCompleting) {
+      try {
+        const confetti = (await import('canvas-confetti')).default
+        confetti({ particleCount: 70, spread: 75, origin: { y: 0.6 } })
+      } catch {}
+    }
+  }
+
+  const handleDeleteInitiative = async (proj: Project) => {
+    await persistProjects(projects.filter((p) => p.id !== proj.id))
+    if (selectedProjectId === proj.id) {
+      setCurrentView('today')
+      setSelectedProjectId(undefined)
+    }
+  }
+
+  const handleAddProjectSection = async (projectId: string, sectionName: string) => {
+    const target = projects.find((p) => p.id === projectId)
+    if (!target) return
+    const existing = target.sections || []
+    if (existing.includes(sectionName)) return
+    const updated: Project = { ...target, sections: [...existing, sectionName] }
+    await persistProjects(projects.map((p) => (p.id === projectId ? updated : p)))
+  }
+
+  const handleQuickAddProjectStep = async (projectId: string, title: string, sectionName?: string) => {
+    const now = new Date().toISOString()
+    const newTask: Task = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      notes: '',
+      priority: 'p2',
+      project_id: projectId,
+      section_name: sectionName,
+      estimated_minutes: 30,
+      actual_minutes: 0,
+      due_date: '',
+      is_today: false,
+      status: 'todo',
+      task_type: 'normal',
+      created_at: now,
+      updated_at: now,
+    }
+    if (window.electronAPI?.addTask) {
+      const created = await window.electronAPI.addTask(newTask)
+      if (created) {
+        setTasks((prev) => [created, ...prev])
+        cloudAddTask(created)
+        return
+      }
+    }
+    setTasks((prev) => [newTask, ...prev])
+  }
+
+  const handleCreateInitiativeFromAI = (name: string): Project => {
+    const colors = ['#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#F43F5E', '#06B6D4']
+    const newProj: Project = {
+      id: `init-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      color: colors[projects.length % colors.length],
+      kind: 'initiative',
+      status: 'active',
+      created_at: new Date().toISOString(),
+    }
+    const next = [...projects, newProj]
+    void persistProjects(next)
+    return newProj
+  }
 
   const handleUpdateSyncConfig = (partial: Partial<LocalSyncConfig>) => {
     setSyncConfig(saveLocalSyncConfig(partial))
@@ -2927,6 +3028,11 @@ export const App: React.FC = () => {
           }
         }}
         projects={projects}
+        tasks={tasks}
+        onOpenNewInitiative={() => {
+          setEditingInitiative(null)
+          setIsInitiativeModalOpen(true)
+        }}
         onOpenAIReport={() => setIsAIReportOpen(true)}
         todayCount={todayCount}
         inboxCount={inboxCount}
@@ -3474,6 +3580,54 @@ export const App: React.FC = () => {
             onDeleteSubTask={handleDeleteSubTask}
             onAddSubTask={handleAddSubTask}
           />
+        ) : currentView === 'project' && selectedProjectId && projects.some((p) => p.id === selectedProjectId) ? (
+          <div
+            key={`project-detail-${selectedProjectId}`}
+            className="flex-1 px-5 py-3 overflow-y-auto overflow-x-hidden min-w-0"
+          >
+            <ProjectDetailView
+              project={projects.find((p) => p.id === selectedProjectId)!}
+              tasks={tasks}
+              isCompact={false}
+              enabledModules={enabledModules}
+              moduleContext={moduleContext}
+              activeTimerTaskId={activeTimerTask?.id}
+              onQuickAddStep={handleQuickAddProjectStep}
+              onOpenNewTaskModal={(projId, secName) => {
+                setEditingTask(null)
+                setSelectedProjectId(projId)
+                setTargetDateForNewTask(undefined)
+                setTaskModalDefaultSectionName(secName)
+                setIsTaskModalOpen(true)
+              }}
+              onOpenAIBreakdown={() => setIsSmartBreakdownOpen(true)}
+              onEditProject={(proj) => {
+                setEditingInitiative(proj)
+                setIsInitiativeModalOpen(true)
+              }}
+              onToggleCompleteProject={handleToggleCompleteInitiative}
+              onDeleteProject={handleDeleteInitiative}
+              onAddSection={handleAddProjectSection}
+              onToggleComplete={handleToggleComplete}
+              onDeleteTask={handleDeleteTask}
+              onEditTask={(task) => {
+                setEditingTask(task)
+                setTaskModalDefaultSectionName(undefined)
+                setIsTaskModalOpen(true)
+              }}
+              onToggleTimer={handleToggleTimer}
+              onToggleToday={handleToggleToday}
+              onDeferToTomorrow={handleDeferToTomorrow}
+              onScheduleDate={handleScheduleTaskDate}
+              onOpenReadingProgress={moduleContext.openReadingProgress}
+              onOpenReader={handleOpenReaderFromTask}
+              onOpenRunningLog={moduleContext.openRunningLog}
+              onToggleSubTask={handleToggleSubTask}
+              onUpdateSubTask={handleUpdateSubTask}
+              onDeleteSubTask={handleDeleteSubTask}
+              onAddSubTask={handleAddSubTask}
+            />
+          </div>
         ) : (
           /* Default List Layout */
           <div
@@ -3896,13 +4050,17 @@ export const App: React.FC = () => {
       {/* Modals & Command Overlay */}
       <TaskModal
         isOpen={isTaskModalOpen}
-        onClose={() => setIsTaskModalOpen(false)}
+        onClose={() => {
+          setIsTaskModalOpen(false)
+          setTaskModalDefaultSectionName(undefined)
+        }}
         onSave={handleSaveTask}
         editingTask={editingTask}
         projects={projects}
         defaultIsToday={currentView === 'today'}
         defaultDueDate={targetDateForNewTask}
         defaultProjectId={selectedProjectId}
+        defaultSectionName={taskModalDefaultSectionName}
         onOpenAISettings={() => {
           setUserProfileTab('ai')
           setIsUserProfileModalOpen(true)
@@ -3910,10 +4068,22 @@ export const App: React.FC = () => {
         onOpenSmartBreakdown={() => setIsSmartBreakdownOpen(true)}
       />
 
+      <InitiativeModal
+        isOpen={isInitiativeModalOpen}
+        editingProject={editingInitiative}
+        onClose={() => {
+          setIsInitiativeModalOpen(false)
+          setEditingInitiative(null)
+        }}
+        onSave={handleSaveInitiative}
+      />
+
       <SmartBreakdownModal
         isOpen={isSmartBreakdownOpen}
         onClose={() => setIsSmartBreakdownOpen(false)}
         projects={projects}
+        defaultProjectId={currentView === 'project' ? selectedProjectId : undefined}
+        onCreateInitiative={handleCreateInitiativeFromAI}
         onBatchAddTasks={handleBatchAddTasks}
       />
 

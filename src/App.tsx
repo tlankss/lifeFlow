@@ -24,6 +24,8 @@ import { BookNotesModal } from './components/reading/BookNotesModal'
 import { BookReaderModal } from './components/reading/BookReaderModal'
 import { RunningView } from './components/running/RunningView'
 import { RunningLogModal } from './components/running/RunningLogModal'
+import { AIRunningPlanModal } from './components/running/AIRunningPlanModal'
+import { buildRescheduleUpdates, getRunningCoachFeedbackService } from './services/runningAI'
 import { InvestView } from './components/invest/InvestView'
 import { InvestLogModal } from './components/invest/InvestLogModal'
 import { CryptoApiModal } from './components/invest/CryptoApiModal'
@@ -368,6 +370,7 @@ export const App: React.FC = () => {
     return saved ? Number(saved) || 20 : 20
   })
   const [isRunningLogModalOpen, setIsRunningLogModalOpen] = useState(false)
+  const [isAIRunningPlanOpen, setIsAIRunningPlanOpen] = useState(false)
   const [activeRunningTask, setActiveRunningTask] = useState<Task | null>(null)
   const [quickAddTitle, setQuickAddTitle] = useState('')
   const [isTodayDoneExpanded, setIsTodayDoneExpanded] = useState(false)
@@ -2681,6 +2684,62 @@ export const App: React.FC = () => {
     }
   }
 
+  const triggerPostRunAIFeedback = async (savedTaskId: string, taskData: Partial<Task>) => {
+    if (taskData.status !== 'completed' || !taskData.running_meta) return
+    const meta = taskData.running_meta
+    const nowD = new Date()
+    const dayIdx = nowD.getDay() === 0 ? 6 : nowD.getDay() - 1
+    const weekStart = new Date(nowD)
+    weekStart.setDate(nowD.getDate() - dayIdx)
+    weekStart.setHours(0, 0, 0, 0)
+    const prevWeekStart = new Date(weekStart)
+    prevWeekStart.setDate(weekStart.getDate() - 7)
+
+    const weekStartStr = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, '0')}-${String(weekStart.getDate()).padStart(2, '0')}`
+    const prevWeekStartStr = `${prevWeekStart.getFullYear()}-${String(prevWeekStart.getMonth() + 1).padStart(2, '0')}-${String(prevWeekStart.getDate()).padStart(2, '0')}`
+
+    let weeklyKmBefore = 0
+    let prevWeekKm = 0
+    for (const t of tasks) {
+      if (t.id === savedTaskId || t.task_type !== 'running' || t.status !== 'completed' || t.is_deleted) continue
+      const d = (t.completed_at ? t.completed_at.slice(0, 10) : t.due_date) || ''
+      const km = t.running_meta?.actual_distance_km || t.running_meta?.target_distance_km || 0
+      if (d >= weekStartStr) weeklyKmBefore += km
+      else if (d >= prevWeekStartStr && d < weekStartStr) prevWeekKm += km
+    }
+    const thisKm = meta.actual_distance_km || meta.target_distance_km || 0
+
+    try {
+      const res = await getRunningCoachFeedbackService({
+        runData: {
+          title: taskData.title || '跑步训练',
+          run_type: meta.run_type,
+          actual_distance_km: thisKm,
+          actual_pace: meta.actual_pace || meta.target_pace || "6'00\"",
+          actual_duration_minutes: meta.actual_duration_minutes || taskData.actual_minutes || 30,
+          heart_rate_avg: meta.heart_rate_avg,
+          feeling: meta.feeling,
+        },
+        weeklyKmBefore,
+        weeklyKmAfter: weeklyKmBefore + thisKm,
+        prevWeekKm,
+      })
+      if (res.feedback) {
+        const nextMeta = { ...meta, ai_feedback: res.feedback }
+        if (window.electronAPI?.updateTask) {
+          await window.electronAPI.updateTask(savedTaskId, { running_meta: nextMeta })
+        }
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === savedTaskId
+              ? { ...t, running_meta: { ...(t.running_meta || meta), ai_feedback: res.feedback } }
+              : t
+          )
+        )
+      }
+    } catch {}
+  }
+
   // 跑步模块：新增或完成单次跑步打卡
   const handleSaveRunningTask = async (taskData: Partial<Task>, existingTaskId?: string) => {
     const now = new Date().toISOString()
@@ -2691,6 +2750,7 @@ export const App: React.FC = () => {
       }
       setTasks((prev) => prev.map((t) => (t.id === existingTaskId ? { ...t, ...updates } : t)))
       cloudUpdateTask(existingTaskId, updates)
+      void triggerPostRunAIFeedback(existingTaskId, taskData)
     } else {
       const newTaskPayload: Partial<Task> = {
         ...taskData,
@@ -2703,6 +2763,7 @@ export const App: React.FC = () => {
         const fullCreated: Task = { ...created, ...newTaskPayload, id: created.id }
         setTasks((prev) => [fullCreated, ...prev])
         cloudAddTask(fullCreated)
+        void triggerPostRunAIFeedback(fullCreated.id, fullCreated)
       } else {
         const fallback: Task = {
           id: `run_${Date.now()}`,
@@ -2724,8 +2785,113 @@ export const App: React.FC = () => {
         }
         setTasks((prev) => [fallback, ...prev])
         cloudAddTask(fallback)
+        void triggerPostRunAIFeedback(fallback.id, fallback)
       }
     }
+  }
+
+  const handleConfirmAIRunningPlan = async (params: {
+    planTitle: string
+    weeklyTargetKm: number
+    workouts: Array<{
+      title: string
+      run_type: any
+      target_distance_km: number
+      target_pace: string
+      due_date: string
+      week_index: number
+      section_name: string
+      notes?: string
+    }>
+    createThingsProject: boolean
+  }) => {
+    const now = new Date().toISOString()
+    let targetProjectId = 'personal'
+
+    if (params.createThingsProject) {
+      const uniqueSections = Array.from(new Set(params.workouts.map((w) => w.section_name).filter(Boolean)))
+      const newInitiative: Project = {
+        id: `init-run-${Date.now()}`,
+        name: params.planTitle,
+        color: '#F97316',
+        kind: 'initiative',
+        status: 'active',
+        target_date: params.workouts[params.workouts.length - 1]?.due_date,
+        sections: uniqueSections,
+        created_at: now,
+      }
+      await persistProjects([...projects, newInitiative])
+      targetProjectId = newInitiative.id
+    }
+
+    const planId = `rplan_${Date.now()}`
+    const newPlan: RunningPlan = {
+      id: planId,
+      title: params.planTitle,
+      goal_type: '5k',
+      weekly_target_km: params.weeklyTargetKm,
+      start_date: params.workouts[0]?.due_date || getTodayDateStr(),
+      target_end_date: params.workouts[params.workouts.length - 1]?.due_date || getTodayDateStr(),
+      status: 'active',
+      created_at: now,
+    }
+    setRunningPlans((prev) => [newPlan, ...prev])
+    setWeeklyGoalKm(params.weeklyTargetKm)
+
+    const todayStr = getTodayDateStr()
+    const payloadTasks: Partial<Task>[] = params.workouts.map((w) => ({
+      title: w.title,
+      notes: w.notes || `建议配速 ${w.target_pace}/km`,
+      priority: 'p2',
+      project_id: targetProjectId,
+      section_name: w.section_name,
+      estimated_minutes: Math.max(20, Math.round(w.target_distance_km * 6.5)),
+      actual_minutes: 0,
+      due_date: w.due_date,
+      is_today: w.due_date === todayStr,
+      status: 'todo',
+      task_type: 'running',
+      running_meta: {
+        run_type: w.run_type,
+        target_distance_km: w.target_distance_km,
+        target_pace: w.target_pace,
+        plan_id: planId,
+        plan_title: params.planTitle,
+        week_index: w.week_index,
+      },
+    }))
+
+    await handleBatchAddTasks(payloadTasks)
+  }
+
+  const handleRescheduleRunningTasks = async (): Promise<number> => {
+    const todayStr = getTodayDateStr()
+    const pendingRuns = tasks.filter(
+      (t) => !t.is_deleted && t.task_type === 'running' && t.status !== 'completed' && t.status !== 'cancelled'
+    )
+    const lastCompleted = tasks
+      .filter((t) => !t.is_deleted && t.task_type === 'running' && t.status === 'completed')
+      .sort((a, b) => (b.completed_at || b.due_date || '').localeCompare(a.completed_at || a.due_date || ''))[0]
+
+    const updatesList = buildRescheduleUpdates(
+      pendingRuns,
+      tasks,
+      todayStr,
+      lastCompleted?.running_meta?.feeling
+    )
+    if (updatesList.length === 0) return 0
+
+    const updateMap = new Map(updatesList.map((u) => [u.id, u.updates]))
+    for (const u of updatesList) {
+      if (window.electronAPI?.updateTask) {
+        await window.electronAPI.updateTask(u.id, u.updates)
+      }
+      cloudUpdateTask(u.id, u.updates)
+    }
+    setTasks((prev) =>
+      prev.map((t) => (updateMap.has(t.id) ? { ...t, ...updateMap.get(t.id)! } : t))
+    )
+    return updatesList.length
   }
 
   // 跑步模块：一键生成科学跑步周课表并同步至 Today 与日历
@@ -3469,6 +3635,8 @@ export const App: React.FC = () => {
               setActiveRunningTask(runTask || null)
               setIsRunningLogModalOpen(true)
             }}
+            onOpenAIPlanModal={() => setIsAIRunningPlanOpen(true)}
+            onRescheduleRuns={handleRescheduleRunningTasks}
             onGeneratePlanTasks={handleGenerateRunningPlanTasks}
             onToggleToday={handleToggleToday}
             onStartTimer={handleToggleTimer}

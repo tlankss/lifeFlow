@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:smartParseTasks', params),
   testAIConnection: (params: { apiKey: string; baseUrl?: string; model?: string }) =>
     ipcRenderer.invoke('ai:testConnection', params),
+  generateAIRunningPlan: (params: any) => ipcRenderer.invoke('ai:generateRunningPlan', params),
+  getRunningCoachFeedback: (params: any) => ipcRenderer.invoke('ai:runningCoachFeedback', params),
   updateTrayTitle: (title: string) => ipcRenderer.send('tray:updateTitle', title),
   selectSyncFolder: () => ipcRenderer.invoke('sync:selectFolder'),
   readLocalSyncSnapshot: (folderPath: string) => ipcRenderer.invoke('sync:readLocalSnapshot', folderPath),

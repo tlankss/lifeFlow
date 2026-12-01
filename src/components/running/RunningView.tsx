@@ -13,6 +13,7 @@ import {
   Trash2,
   Sun,
   TrendingUp,
+  RefreshCw,
 } from 'lucide-react'
 import { Task, RunningTaskMeta, RunningPlan } from '../../types'
 
@@ -22,6 +23,8 @@ interface RunningViewProps {
   weeklyGoalKm: number
   onUpdateWeeklyGoalKm: (km: number) => void
   onOpenLogModal: (task?: Task | null) => void
+  onOpenAIPlanModal?: () => void
+  onRescheduleRuns?: () => Promise<number>
   onGeneratePlanTasks: (planTitle: string, workouts: Partial<Task>[]) => void
   onToggleToday: (task: Task) => void
   onStartTimer: (task: Task) => void
@@ -55,6 +58,8 @@ export const RunningView: React.FC<RunningViewProps> = ({
   weeklyGoalKm,
   onUpdateWeeklyGoalKm,
   onOpenLogModal,
+  onOpenAIPlanModal,
+  onRescheduleRuns,
   onGeneratePlanTasks,
   onToggleToday,
   onStartTimer,
@@ -62,6 +67,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
 }) => {
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null)
   const [planSuccessBanner, setPlanSuccessBanner] = useState<string | null>(null)
+  const [rescheduleBanner, setRescheduleBanner] = useState<string | null>(null)
 
   const runningTasks = useMemo(
     () => tasks.filter((t) => t.task_type === 'running' && !t.is_deleted),
@@ -386,9 +392,21 @@ export const RunningView: React.FC<RunningViewProps> = ({
               科学跑步训练课表一键排期 (自动同步至 Today 与全局日历)
             </h3>
           </div>
-          <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-            选择课表后自动生成未来 7 天训练日程
-          </span>
+          <div className="flex items-center flex-wrap gap-2">
+            <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+              选择课表后自动生成未来 7 天训练日程
+            </span>
+            {onOpenAIPlanModal && (
+              <button
+                type="button"
+                onClick={onOpenAIPlanModal}
+                className="px-3.5 py-1.5 rounded-full bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold flex items-center space-x-1.5 shadow-sm apple-press cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>AI 定制周期计划</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {planSuccessBanner && (
@@ -445,20 +463,47 @@ export const RunningView: React.FC<RunningViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Pending Scheduled Runs */}
         <div className="p-5 rounded-3xl ytm-surface space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center space-x-2">
               <Calendar className="w-4 h-4 text-orange-400" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 待执行训练课表 ({pendingRuns.length})
               </h3>
             </div>
-            <button
-              onClick={() => onOpenLogModal(null)}
-              className="text-xs font-semibold text-orange-500 dark:text-orange-400 hover:underline"
-            >
-              + 新增单次训练
-            </button>
+            <div className="flex items-center space-x-3">
+              {onRescheduleRuns && pendingRuns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const count = await onRescheduleRuns()
+                    setRescheduleBanner(
+                      count > 0
+                        ? `已智能重排 ${count} 节训练课（自动避开高压工作日 / 顺延逾期训练）`
+                        : '当前课表排期合理，无需重排'
+                    )
+                    setTimeout(() => setRescheduleBanner(null), 4000)
+                  }}
+                  className="text-xs font-semibold text-emerald-500 dark:text-emerald-400 hover:underline flex items-center space-x-1 cursor-pointer"
+                  title="逾期训练自动顺延至空闲日，疲劳自动降载"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>动态重排</span>
+                </button>
+              )}
+              <button
+                onClick={() => onOpenLogModal(null)}
+                className="text-xs font-semibold text-orange-500 dark:text-orange-400 hover:underline cursor-pointer"
+              >
+                + 新增单次训练
+              </button>
+            </div>
           </div>
+
+          {rescheduleBanner && (
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+              {rescheduleBanner}
+            </div>
+          )}
 
           {pendingRuns.length === 0 ? (
             <div className="py-10 text-center space-y-2">
@@ -614,6 +659,12 @@ export const RunningView: React.FC<RunningViewProps> = ({
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 italic truncate">
                           “{run.output_notes}”
                         </p>
+                      )}
+                      {meta?.ai_feedback && (
+                        <div className="mt-1.5 px-2.5 py-1.5 rounded-xl bg-orange-500/[0.07] border border-orange-500/15 text-[11px] text-slate-700 dark:text-white/80 flex items-start space-x-1.5">
+                          <Sparkles className="w-3 h-3 text-orange-500 shrink-0 mt-0.5" />
+                          <span className="leading-relaxed">{meta.ai_feedback}</span>
+                        </div>
                       )}
                     </div>
 

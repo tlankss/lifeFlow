@@ -1066,6 +1066,253 @@ ${
     }
   })
 
+  // AI Running Plan Generator (with scientific local fallback)
+  ipcMain.handle('ai:generateRunningPlan', async (_, params) => {
+    const {
+      goalType = '5k',
+      targetWeeks = 4,
+      daysPerWeek = 3,
+      preferredWeekdays = [2, 4, 0],
+      currentLevel = 'beginner',
+      currentPace = "6'30\"",
+      startDate,
+      busyDates = {},
+      apiKey,
+      baseUrl,
+      model,
+    } = params || {}
+
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+
+    const buildLocalPlan = () => {
+      const goalNames: Record<string, string> = {
+        '5k': '5公里破30专项',
+        '10k': '10公里耐力突破',
+        half_marathon: '半程马拉松备赛',
+        fat_burn: '高效燃脂有氧计划',
+      }
+      const baseKmByLevel: Record<string, number> = {
+        zero: 2.5,
+        beginner: 4,
+        intermediate: 6,
+        advanced: 8,
+      }
+      const baseKm = baseKmByLevel[currentLevel] || 4
+      const phaseNames = (w: number, total: number) => {
+        if (w === 1) return `第 ${w} 周 · 基础适应`
+        if (w === total && total >= 3) return `第 ${w} 周 · 减量冲刺`
+        if (w > Math.ceil(total / 2)) return `第 ${w} 周 · 强度进阶`
+        return `第 ${w} 周 · 有氧积累`
+      }
+
+      const start = new Date(`${startDate}T00:00:00`)
+      const sortedDays = [...new Set(preferredWeekdays as number[])].slice(0, daysPerWeek)
+      while (sortedDays.length < daysPerWeek) {
+        for (const cand of [2, 4, 6, 0, 1, 3, 5]) {
+          if (!sortedDays.includes(cand) && sortedDays.length < daysPerWeek) {
+            sortedDays.push(cand)
+          }
+        }
+      }
+
+      const workouts: any[] = []
+      let firstWeekKm = 0
+
+      for (let w = 1; w <= targetWeeks; w++) {
+        const progression = w === targetWeeks && targetWeeks >= 3 ? 0.85 : 1 + (w - 1) * 0.1
+        const secName = phaseNames(w, targetWeeks)
+        const weekStart = new Date(start)
+        weekStart.setDate(start.getDate() + (w - 1) * 7)
+
+        sortedDays.forEach((wd, idx) => {
+          const offset = (wd - weekStart.getDay() + 7) % 7
+          const d = new Date(weekStart)
+          d.setDate(weekStart.getDate() + offset)
+          const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          const isBusy = (busyDates[dateStr] || 0) >= 240
+
+          let runType: 'easy' | 'tempo' | 'interval' | 'long' | 'recovery' = 'easy'
+          let km = Number((baseKm * progression).toFixed(1))
+          let pace = currentPace || "6'20\""
+          let titlePrefix = '轻松有氧跑'
+
+          if (isBusy) {
+            runType = 'recovery'
+            km = Number(Math.max(2.5, km * 0.7).toFixed(1))
+            pace = "6'45\""
+            titlePrefix = '忙碌日轻量恢复跑'
+          } else if (idx === sortedDays.length - 1 && daysPerWeek >= 3) {
+            runType = 'long'
+            km = Number((baseKm * 1.45 * progression).toFixed(1))
+            pace = "6'25\""
+            titlePrefix = 'LSD 长距离耐力'
+          } else if (idx === 1 && w >= 2 && currentLevel !== 'zero') {
+            runType = goalType === '5k' ? 'interval' : 'tempo'
+            km = Number((baseKm * 0.9 * progression).toFixed(1))
+            pace = runType === 'interval' ? "5'15\"" : "5'40\""
+            titlePrefix = runType === 'interval' ? '变速间歇跑' : '乳酸阈节奏跑'
+          }
+
+          if (w === 1) firstWeekKm += km
+
+          workouts.push({
+            title: `${titlePrefix} ${km} km`,
+            run_type: runType,
+            target_distance_km: km,
+            target_pace: pace,
+            due_date: dateStr,
+            week_index: w,
+            section_name: secName,
+            notes: isBusy ? '当日工作负荷较高，已自动降载为轻量恢复跑' : `建议配速 ${pace}/km`,
+          })
+        })
+      }
+
+      return {
+        planTitle: `${targetWeeks}周${goalNames[goalType] || '科学跑步计划'}`,
+        weeklyTargetKm: Math.max(5, Math.round(firstWeekKm)),
+        workouts,
+        source: 'local' as const,
+      }
+    }
+
+    if (!aiKey) {
+      return buildLocalPlan()
+    }
+
+    try {
+      const busyList = Object.entries(busyDates)
+        .filter(([, mins]) => Number(mins) >= 240)
+        .map(([d, mins]) => `${d}(工作${Math.round(Number(mins) / 60)}h)`)
+        .slice(0, 12)
+        .join(', ')
+
+      const prompt = `你是一名资深跑步教练（类似 Runna / Garmin Coach）。请根据用户情况制定科学的周期化跑步训练计划。
+用户参数：
+- 训练目标：${goalType}（5k=5公里破30，10k=10公里耐力，half_marathon=半程马拉松，fat_burn=高效燃脂）
+- 训练周期：${targetWeeks} 周，从 ${startDate} 开始
+- 每周训练：${daysPerWeek} 次，偏好星期（0=周日,1=周一...6=周六）：${JSON.stringify(preferredWeekdays)}
+- 当前体能水平：${currentLevel}，参考配速：${currentPace || "6'20\""}
+- 未来工作忙碌日（超过4小时工作任务，请尽量安排休息或降载为恢复跑）：${busyList || '暂无'}
+
+请严格输出纯 JSON（不要 markdown 代码块），格式如下：
+{
+  "planTitle": "4周5公里破30专项",
+  "weeklyTargetKm": 18,
+  "workouts": [
+    {
+      "title": "轻松有氧跑 4.5 km",
+      "run_type": "easy",
+      "target_distance_km": 4.5,
+      "target_pace": "6'15\\"",
+      "due_date": "YYYY-MM-DD",
+      "week_index": 1,
+      "section_name": "第 1 周 · 基础适应",
+      "notes": "保持对话配速，心率控制在 145 以内"
+    }
+  ]
+}
+run_type 仅允许: easy | tempo | interval | long | recovery。总条数约为 ${targetWeeks * daysPerWeek} 条。`
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 25000)
+      const response = await fetch(`${aiBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: aiModel,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.4,
+        }),
+      })
+      clearTimeout(timer)
+
+      if (!response.ok) return buildLocalPlan()
+      const data: any = await response.json()
+      const rawContent = data?.choices?.[0]?.message?.content || ''
+      const jsonMatch = rawContent.match(/\{[\s\S]*\}/)
+      if (!jsonMatch) return buildLocalPlan()
+      const parsed = JSON.parse(jsonMatch[0])
+      if (!Array.isArray(parsed.workouts) || parsed.workouts.length === 0) {
+        return buildLocalPlan()
+      }
+      return {
+        planTitle: parsed.planTitle || 'AI 定制跑步专项',
+        weeklyTargetKm: Number(parsed.weeklyTargetKm) || 15,
+        workouts: parsed.workouts,
+        source: 'ai' as const,
+      }
+    } catch {
+      return buildLocalPlan()
+    }
+  })
+
+  // AI Post-Run Coach Feedback
+  ipcMain.handle('ai:runningCoachFeedback', async (_, params) => {
+    const { runData, weeklyKmBefore = 0, weeklyKmAfter = 0, prevWeekKm = 0, apiKey, baseUrl, model } = params || {}
+    const aiKey = apiKey || process.env.AI_API_KEY || process.env.VITE_AI_API_KEY || ''
+    const aiBaseUrl = baseUrl || process.env.AI_DEFAULT_BASE_URL || process.env.VITE_AI_BASE_URL || 'https://api.deepseek.com/v1'
+    const aiModel = model || process.env.AI_DEFAULT_MODEL || process.env.VITE_AI_MODEL || 'deepseek-chat'
+
+    const buildLocalFeedback = () => {
+      const parts: string[] = []
+      if (runData?.feeling === 'tired') {
+        parts.push('本次反馈体感偏累，建议下次训练降级为轻松恢复跑并保证充足睡眠。')
+      } else if (runData?.feeling === 'great') {
+        parts.push(`以 ${runData.actual_pace || '--'} 配速轻松完成 ${runData.actual_distance_km}km，有氧状态极佳！`)
+      } else {
+        parts.push(`已完成 ${runData?.actual_distance_km || 0}km（配速 ${runData?.actual_pace || '--'}），节奏稳定。`)
+      }
+
+      if (prevWeekKm > 0 && weeklyKmAfter > prevWeekKm * 1.15) {
+        parts.push(`注意本周累计跑量（${weeklyKmAfter.toFixed(1)}km）较上周涨幅超 15%，注意保护膝踝避免加量过猛。`)
+      } else {
+        parts.push(`本周跑量推进至 ${weeklyKmAfter.toFixed(1)}km（本次贡献 ${(weeklyKmAfter - weeklyKmBefore).toFixed(1)}km），继续保持循序渐进。`)
+      }
+      return { feedback: parts.join(' '), source: 'local' as const }
+    }
+
+    if (!aiKey) return buildLocalFeedback()
+
+    try {
+      const prompt = `你是用户的私人 AI 跑步教练。用户刚完成一次跑步打卡，请用 2 句精炼、专业、有温度的中文点评（不超过 90 字）：
+- 本次训练：${runData.title}（类型 ${runData.run_type}），实际 ${runData.actual_distance_km}km，配速 ${runData.actual_pace}，用时 ${runData.actual_duration_minutes} 分钟，平均心率 ${runData.heart_rate_avg || '未填'}，主观体感 ${runData.feeling}
+- 本周累计跑量：${weeklyKmAfter.toFixed(1)}km（上周 ${prevWeekKm.toFixed(1)}km）`
+
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 12000)
+      const response = await fetch(`${aiBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: aiModel,
+          messages: [{ role: 'user', content: prompt }],
+          max_tokens: 160,
+          temperature: 0.6,
+        }),
+      })
+      clearTimeout(timer)
+
+      if (!response.ok) return buildLocalFeedback()
+      const data: any = await response.json()
+      const content = (data?.choices?.[0]?.message?.content || '').trim()
+      if (!content) return buildLocalFeedback()
+      return { feedback: content, source: 'ai' as const }
+    } catch {
+      return buildLocalFeedback()
+    }
+  })
+
   ipcMain.on('tray:updateTitle', (_, title) => {
     if (tray) {
       tray.setTitle(` ${title}`)

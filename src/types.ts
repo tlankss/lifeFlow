@@ -113,6 +113,7 @@ export interface RunningTaskMeta {
   heart_rate_avg?: number
   calories?: number
   feeling?: 'great' | 'good' | 'normal' | 'tired'
+  ai_feedback?: string
   plan_id?: string
   plan_title?: string
   week_index?: number
@@ -316,6 +317,50 @@ declare global {
         userRole?: string
       }) => Promise<ParsedTaskItem[]>
       testAIConnection?: (params: { apiKey: string; baseUrl?: string; model?: string }) => Promise<{ success: boolean; latency?: number; error?: string }>
+      generateAIRunningPlan?: (params: {
+        goalType: string
+        targetWeeks: number
+        daysPerWeek: number
+        preferredWeekdays: number[]
+        currentLevel: string
+        currentPace?: string
+        startDate: string
+        busyDates?: Record<string, number>
+        apiKey?: string
+        baseUrl?: string
+        model?: string
+      }) => Promise<{
+        planTitle: string
+        weeklyTargetKm: number
+        workouts: Array<{
+          title: string
+          run_type: RunningTaskMeta['run_type']
+          target_distance_km: number
+          target_pace: string
+          due_date: string
+          week_index: number
+          section_name: string
+          notes?: string
+        }>
+        source: 'ai' | 'local'
+      }>
+      getRunningCoachFeedback?: (params: {
+        runData: {
+          title: string
+          run_type: RunningTaskMeta['run_type']
+          actual_distance_km: number
+          actual_pace: string
+          actual_duration_minutes: number
+          heart_rate_avg?: number
+          feeling?: RunningTaskMeta['feeling']
+        }
+        weeklyKmBefore: number
+        weeklyKmAfter: number
+        prevWeekKm: number
+        apiKey?: string
+        baseUrl?: string
+        model?: string
+      }) => Promise<{ feedback: string; source: 'ai' | 'local' }>
       updateTrayTitle: (title: string) => void
       selectSyncFolder?: () => Promise<string | null>
       readLocalSyncSnapshot?: (folderPath: string) => Promise<{ exists: boolean; content: string | null; filePath?: string }>

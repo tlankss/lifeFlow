@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check,
   Play,
@@ -86,9 +87,15 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   const [newSubtaskMinutes, setNewSubtaskMinutes] = useState(15)
 
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [menuCoords, setMenuCoords] = useState<{ top: number; right: number; openUp: boolean }>({
+    top: 0,
+    right: 0,
+    openUp: false,
+  })
   const [isCompleting, setIsCompleting] = useState(false)
   const completeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const menuContainerRef = useRef<HTMLDivElement | null>(null)
+  const menuDropdownRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     return () => {
@@ -98,8 +105,27 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
   useEffect(() => {
     if (!isMenuOpen) return
+    const updatePosition = () => {
+      const el = menuContainerRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const spaceBelow = window.innerHeight - rect.bottom
+      const openUp = spaceBelow < 240 && rect.top > spaceBelow
+      setMenuCoords({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        right: Math.max(8, window.innerWidth - rect.right),
+        openUp,
+      })
+    }
+    updatePosition()
+
     const handleClickOutside = (e: MouseEvent) => {
-      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(target) &&
+        (!menuDropdownRef.current || !menuDropdownRef.current.contains(target))
+      ) {
         setIsMenuOpen(false)
       }
     }
@@ -108,11 +134,18 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         setIsMenuOpen(false)
       }
     }
+    const handleScrollOrResize = () => {
+      setIsMenuOpen(false)
+    }
     document.addEventListener('mousedown', handleClickOutside)
     window.addEventListener('keydown', handleEsc)
+    window.addEventListener('scroll', handleScrollOrResize, true)
+    window.addEventListener('resize', handleScrollOrResize)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       window.removeEventListener('keydown', handleEsc)
+      window.removeEventListener('scroll', handleScrollOrResize, true)
+      window.removeEventListener('resize', handleScrollOrResize)
     }
   }, [isMenuOpen])
 
@@ -285,6 +318,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         window.dispatchEvent(new CustomEvent('taskflow:drag-state', { detail: false }))
       }}
       className={`group relative rounded-xl transition-all duration-200 no-drag apple-press-subtle ${
+        isMenuOpen ? 'z-40' : ''
+      } ${
         isCompact ? 'px-3 py-1.5' : 'px-3.5 py-2.5'
       } ${
         isCompleting
@@ -553,6 +588,16 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation()
+                if (!isMenuOpen && menuContainerRef.current) {
+                  const rect = menuContainerRef.current.getBoundingClientRect()
+                  const spaceBelow = window.innerHeight - rect.bottom
+                  const openUp = spaceBelow < 240 && rect.top > spaceBelow
+                  setMenuCoords({
+                    top: openUp ? rect.top - 6 : rect.bottom + 6,
+                    right: Math.max(8, window.innerWidth - rect.right),
+                    openUp,
+                  })
+                }
                 setIsMenuOpen((prev) => !prev)
               }}
               aria-haspopup="menu"
@@ -568,11 +613,18 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               <MoreVertical className="w-4 h-4" />
             </button>
 
-            {isMenuOpen && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-full mt-1.5 w-48 apple-glass rounded-2xl shadow-apple-modal p-1.5 z-50 animate-apple-spring-in space-y-0.5"
-              >
+            {isMenuOpen &&
+              createPortal(
+                <div
+                  ref={menuDropdownRef}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    top: menuCoords.openUp ? undefined : menuCoords.top,
+                    bottom: menuCoords.openUp ? window.innerHeight - menuCoords.top : undefined,
+                    right: menuCoords.right,
+                  }}
+                  className="fixed w-48 apple-glass rounded-2xl shadow-apple-modal p-1.5 z-[9999] animate-apple-spring-in space-y-0.5 no-drag"
+                >
                 {activePluginMod?.id === 'reading' && onOpenReadingProgress && (
                   <button
                     type="button"
@@ -700,8 +752,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                   <Trash2 className="w-3.5 h-3.5 shrink-0" />
                   <span>删除任务</span>
                 </button>
-              </div>
-            )}
+              </div>,
+                document.body
+              )}
           </div>
         </div>
       </div>

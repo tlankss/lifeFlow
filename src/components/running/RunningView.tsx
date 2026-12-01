@@ -72,6 +72,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
   const [rescheduleBanner, setRescheduleBanner] = useState<string | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [showAllPending, setShowAllPending] = useState(false)
+  const [showPresets, setShowPresets] = useState(false)
 
   const runningTasks = useMemo(
     () => tasks.filter((t) => t.task_type === 'running' && !t.is_deleted),
@@ -387,83 +388,7 @@ export const RunningView: React.FC<RunningViewProps> = ({
         </div>
       </div>
 
-      {/* AI Smart Training Schedule Presets */}
-      <div className="p-5 rounded-3xl ytm-surface space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center space-x-2">
-            <Sparkles className="w-4 h-4 text-orange-400 shrink-0" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              科学跑步训练课表一键排期 (自动同步至 Today 与全局日历)
-            </h3>
-          </div>
-          <div className="flex items-center flex-wrap gap-2">
-            <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-              选择课表后自动生成未来 7 天训练日程
-            </span>
-            {onOpenAIPlanModal && (
-              <button
-                type="button"
-                onClick={onOpenAIPlanModal}
-                className="px-3.5 py-1.5 rounded-full bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold flex items-center space-x-1.5 shadow-sm apple-press cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>AI 定制周期计划</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {planSuccessBanner && (
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-semibold text-emerald-600 dark:text-emerald-300">
-            {planSuccessBanner}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-          {trainingPresets.map((preset) => (
-            <div
-              key={preset.id}
-              className={`p-4 rounded-2xl border transition-all flex flex-col justify-between ${
-                selectedPreset === preset.id
-                  ? 'bg-orange-500/[0.06] border-orange-500/40'
-                  : 'bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.06] dark:border-white/[0.08] hover:border-orange-500/30'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{preset.title}</span>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400 shrink-0 whitespace-nowrap">
-                    {preset.tag}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">{preset.subtitle}</p>
-                <div className="mt-3 space-y-1.5">
-                  {preset.workouts.map((w, i) => (
-                    <div
-                      key={i}
-                      className="text-[11px] text-slate-600 dark:text-zinc-300 flex items-center justify-between py-1 px-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04]"
-                    >
-                      <span className="truncate pr-2">{w.title}</span>
-                      <span className="font-mono text-[10px] text-orange-500 dark:text-orange-400 shrink-0">
-                        {w.pace}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                onClick={() => handleApplyPreset(preset)}
-                className="mt-3.5 w-full py-2 px-3 ytm-pill-btn text-xs font-semibold apple-press transition-all cursor-pointer"
-              >
-                + 一键排入未来 7 天日程
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Two Columns: Pending Workouts & Completed Running Log */}
+      {/* Two Columns: Pending Workouts & Completed Running Log (High-Frequency First Viewport) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Pending Scheduled Runs */}
         <div className="p-5 rounded-3xl ytm-surface space-y-3">
@@ -475,6 +400,16 @@ export const RunningView: React.FC<RunningViewProps> = ({
               </h3>
             </div>
             <div className="flex items-center space-x-3">
+              {onOpenAIPlanModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAIPlanModal}
+                  className="px-2.5 py-1 rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400 hover:bg-orange-500/25 text-[11px] font-semibold flex items-center space-x-1 cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>AI 定制计划</span>
+                </button>
+              )}
               {onRescheduleRuns && pendingRuns.length > 0 && (
                 <button
                   type="button"
@@ -765,6 +700,109 @@ export const RunningView: React.FC<RunningViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Low-Frequency Training Schedule Presets: Collapsed Bar by default when user already has runs */}
+      {(() => {
+        const isEmptyOnboarding = pendingRuns.length === 0 && completedRuns.length === 0
+        const isPresetsExpanded = isEmptyOnboarding || showPresets
+        return (
+          <div className="p-4 rounded-3xl ytm-surface space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPresets((v) => !v)}
+                className="flex items-center space-x-2 text-left cursor-pointer group"
+              >
+                {isPresetsExpanded ? (
+                  <ChevronDown className="w-4 h-4 text-orange-400 shrink-0" />
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-orange-400 shrink-0" />
+                )}
+                <Sparkles className="w-4 h-4 text-orange-400 shrink-0" />
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  科学跑步训练课表模板（低频导入）
+                </h3>
+                <span className="text-[11px] text-slate-400 dark:text-zinc-500 hidden sm:inline">
+                  · 3 套经典周课表，点击{isPresetsExpanded ? '收起' : '展开选用'}
+                </span>
+              </button>
+
+              <div className="flex items-center space-x-2">
+                {!isEmptyOnboarding && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPresets((v) => !v)}
+                    className="px-3 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[11px] font-medium text-slate-600 dark:text-white/70 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    {isPresetsExpanded ? '收起模板' : '展开模板 (3)'}
+                  </button>
+                )}
+                {onOpenAIPlanModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenAIPlanModal}
+                    className="px-3 py-1 rounded-full bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-semibold flex items-center space-x-1 shadow-sm apple-press cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>AI 定制周期计划</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {planSuccessBanner && (
+              <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-semibold text-emerald-600 dark:text-emerald-300">
+                {planSuccessBanner}
+              </div>
+            )}
+
+            {isPresetsExpanded && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 pt-1">
+                {trainingPresets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className={`p-4 rounded-2xl border transition-all flex flex-col justify-between ${
+                      selectedPreset === preset.id
+                        ? 'bg-orange-500/[0.06] border-orange-500/40'
+                        : 'bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.06] dark:border-white/[0.08] hover:border-orange-500/30'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">{preset.title}</span>
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-500 dark:text-orange-400 shrink-0 whitespace-nowrap">
+                          {preset.tag}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-1">{preset.subtitle}</p>
+                      <div className="mt-3 space-y-1.5">
+                        {preset.workouts.map((w, i) => (
+                          <div
+                            key={i}
+                            className="text-[11px] text-slate-600 dark:text-zinc-300 flex items-center justify-between py-1 px-2.5 rounded-xl bg-black/[0.03] dark:bg-white/[0.04]"
+                          >
+                            <span className="truncate pr-2">{w.title}</span>
+                            <span className="font-mono text-[10px] text-orange-500 dark:text-orange-400 shrink-0">
+                              {w.pace}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handleApplyPreset(preset)}
+                      className="mt-3.5 w-full py-2 px-3 ytm-pill-btn text-xs font-semibold apple-press transition-all cursor-pointer"
+                    >
+                      + 一键排入未来 7 天日程
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })()}
     </div>
   )
 }

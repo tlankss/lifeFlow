@@ -4478,6 +4478,13 @@ export const App: React.FC = () => {
         onSaveRunningTask={handleSaveRunningTask}
       />
 
+      <AIRunningPlanModal
+        isOpen={isAIRunningPlanOpen}
+        onClose={() => setIsAIRunningPlanOpen(false)}
+        tasks={tasks}
+        onConfirmPlan={handleConfirmAIRunningPlan}
+      />
+
       <InvestLogModal
         isOpen={isInvestLogModalOpen}
         onClose={() => {

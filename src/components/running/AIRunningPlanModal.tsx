@@ -84,8 +84,6 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
     [busyMap]
   )
 
-  if (!isOpen) return null
-
   const toggleWeekday = (day: number) => {
     setPreferredWeekdays((prev) => {
       if (prev.includes(day)) {
@@ -144,6 +142,8 @@ export const AIRunningPlanModal: React.FC<AIRunningPlanModalProps> = ({
     }
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0])
   }, [generated])
+
+  if (!isOpen) return null
 
   return (
     <div

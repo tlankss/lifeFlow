@@ -85,7 +85,10 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const isProjectCompleted = project.status === 'completed'
 
   const projectTasks = useMemo(
-    () => tasks.filter((t) => !t.is_deleted && t.project_id === project.id),
+    () =>
+      tasks
+        .filter((t) => !t.is_deleted && t.project_id === project.id)
+        .sort((a, b) => (a.created_at || '').localeCompare(b.created_at || '')),
     [tasks, project.id]
   )
 

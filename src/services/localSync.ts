@@ -1,4 +1,5 @@
 import type { Task, Book, ReadingPlan, RunningPlan, ModuleId } from '../types'
+import { mergeByIdLWW, getEntityTimestamp } from '@lifeflow/core/sync/lww'
 
 export type SyncMode = 'local' | 'cloud'
 
@@ -58,11 +59,7 @@ export function saveLocalSyncConfig(partial: Partial<LocalSyncConfig>): LocalSyn
 }
 
 function getTimestamp(item: { updated_at?: string; created_at?: string } | undefined): number {
-  if (!item) return 0
-  const raw = item.updated_at || item.created_at
-  if (!raw) return 0
-  const ms = Date.parse(raw)
-  return Number.isNaN(ms) ? 0 : ms
+  return getEntityTimestamp(item)
 }
 
 export function mergeTasksLWW(localTasks: Task[], remoteTasks: Task[]) {
@@ -91,24 +88,6 @@ export function mergeTasksLWW(localTasks: Task[], remoteTasks: Task[]) {
     addedFromRemote,
     updatedFromRemote,
   }
-}
-
-function mergeByIdLWW<T extends { id: string; updated_at?: string; created_at?: string }>(
-  localItems: T[],
-  remoteItems: T[]
-): T[] {
-  const map = new Map<string, T>()
-  for (const item of localItems) {
-    if (item?.id) map.set(item.id, item)
-  }
-  for (const remote of remoteItems) {
-    if (!remote?.id) continue
-    const existing = map.get(remote.id)
-    if (!existing || getTimestamp(remote) > getTimestamp(existing)) {
-      map.set(remote.id, remote)
-    }
-  }
-  return Array.from(map.values())
 }
 
 export function mergeLocalSnapshots(local: LocalSyncSnapshot, remote: LocalSyncSnapshot) {

@@ -1,5 +1,14 @@
 import { createClient, User } from '@supabase/supabase-js'
-import { Task, Book, ReadingPlan } from '../types'
+import { Task, Book, ReadingPlan, Project, InvestRecord, RunningPlan } from '../types'
+import {
+  syncTableIncremental,
+  projectToRow,
+  projectFromRow,
+  investRecordToRow,
+  investRecordFromRow,
+  runningPlanToRow,
+  runningPlanFromRow,
+} from '@lifeflow/core'
 import { generateRequestId, API_PROTOCOL_VERSION, sanitizeReadingMeta } from './api'
 
 export * from './api'
@@ -2015,3 +2024,58 @@ BEGIN
   END IF;
 END $$;
 `
+
+// ============================================================================
+// 多端全量行级增量同步（Things 3 专项 / 投资风控 / 跑步周期计划）
+// ============================================================================
+
+async function syncDomainEntityIncremental<T extends { id: string; updated_at?: string; created_at?: string }>(
+  table: string,
+  localItems: T[],
+  lastSyncedAt: string | null | undefined,
+  toRow: (item: T, userId: string) => Record<string, any>,
+  fromRow: (row: Record<string, any>) => T
+): Promise<{ merged: T[]; syncedAt: string } | null> {
+  const client = getSupabaseClient()
+  if (!client) return null
+  const { data: authData } = await client.auth.getUser()
+  const userId = authData?.user?.id
+  if (!userId) return null
+
+  try {
+    const res = await syncTableIncremental({
+      client,
+      table,
+      userId,
+      localItems,
+      lastSyncedAt,
+      toRow,
+      fromRow,
+    })
+    return { merged: res.merged, syncedAt: res.syncedAt }
+  } catch (err) {
+    console.warn(`[Supabase Incremental Sync] ${table} failed (table may not exist yet):`, err)
+    return null
+  }
+}
+
+export const syncProjectsWithCloud = (localProjects: Project[], lastSyncedAt?: string | null) =>
+  syncDomainEntityIncremental('projects', localProjects, lastSyncedAt, projectToRow, projectFromRow)
+
+export const syncInvestRecordsWithCloud = (localRecords: InvestRecord[], lastSyncedAt?: string | null) =>
+  syncDomainEntityIncremental(
+    'invest_records',
+    localRecords,
+    lastSyncedAt,
+    investRecordToRow,
+    investRecordFromRow
+  )
+
+export const syncRunningPlansWithCloud = (localPlans: RunningPlan[], lastSyncedAt?: string | null) =>
+  syncDomainEntityIncremental(
+    'running_plans',
+    localPlans,
+    lastSyncedAt,
+    runningPlanToRow,
+    runningPlanFromRow
+  )

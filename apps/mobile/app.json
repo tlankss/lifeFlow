@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "lifeFlow",
+    "slug": "lifeflow",
+    "version": "1.0.0",
+    "scheme": "lifeflow",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.lifeflow.app",
+      "infoPlist": {
+        "NSHealthShareUsageDescription": "lifeFlow 需要读取您的跑步与心率记录，以自动同步训练进度并生成 AI 教练复盘。"
+      }
+    },
+    "android": {
+      "package": "com.lifeflow.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#030303"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -295,6 +295,26 @@ export const App: React.FC = () => {
   }
 
   const [activeTimerTask, setActiveTimerTask] = useState<Task | null>(null)
+  const hasRestoredFocusRef = useRef(false)
+
+  useEffect(() => {
+    if (hasRestoredFocusRef.current || tasks.length === 0) return
+    hasRestoredFocusRef.current = true
+    const savedActiveId = localStorage.getItem('taskflow_focus_active_task_id')
+    if (!savedActiveId) return
+    const target = tasks.find((t) => !t.is_deleted && t.id === savedActiveId && t.status !== 'completed')
+    if (target) {
+      setActiveTimerTask(target)
+    } else {
+      localStorage.removeItem('taskflow_focus_active_task_id')
+    }
+  }, [tasks])
+
+  useEffect(() => {
+    if (activeTimerTask) {
+      localStorage.setItem('taskflow_focus_active_task_id', activeTimerTask.id)
+    }
+  }, [activeTimerTask])
   const [searchQuery, setSearchQuery] = useState('')
   const [isSyncing, setIsSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
@@ -3418,8 +3438,12 @@ export const App: React.FC = () => {
         {/* Fullscreen Immersive Focus Sanctuary Overlay */}
         <FocusTimerBar
           activeTask={activeTimerTask}
-          onTaskCompleted={(task) => handleToggleComplete(task)}
+          onTaskCompleted={(task) => {
+            localStorage.removeItem('taskflow_focus_active_task_id')
+            handleToggleComplete(task)
+          }}
           onCancel={() => {
+            localStorage.removeItem('taskflow_focus_active_task_id')
             setActiveTimerTask(null)
             if (window.electronAPI?.updateTrayTitle) {
               window.electronAPI.updateTrayTitle('lifeFlow')

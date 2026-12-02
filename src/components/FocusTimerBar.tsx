@@ -9,6 +9,48 @@ interface FocusTimerBarProps {
   onCancel?: () => void
 }
 
+const FOCUS_PROGRESS_STORAGE_KEY = 'taskflow_focus_progress_v1'
+
+interface SavedFocusProgress {
+  seconds: number
+  totalDuration: number
+  updatedAt: number
+}
+
+function loadSavedFocusProgress(taskId: string): SavedFocusProgress | null {
+  try {
+    const raw = localStorage.getItem(FOCUS_PROGRESS_STORAGE_KEY)
+    if (!raw) return null
+    const map = JSON.parse(raw) as Record<string, SavedFocusProgress>
+    const item = map?.[taskId]
+    if (!item || typeof item.seconds !== 'number' || typeof item.totalDuration !== 'number') return null
+    return item
+  } catch {
+    return null
+  }
+}
+
+function saveFocusProgress(taskId: string, seconds: number, totalDuration: number) {
+  try {
+    const raw = localStorage.getItem(FOCUS_PROGRESS_STORAGE_KEY)
+    const map: Record<string, SavedFocusProgress> = raw ? JSON.parse(raw) : {}
+    map[taskId] = { seconds, totalDuration, updatedAt: Date.now() }
+    localStorage.setItem(FOCUS_PROGRESS_STORAGE_KEY, JSON.stringify(map))
+  } catch {}
+}
+
+function clearSavedFocusProgress(taskId: string) {
+  try {
+    const raw = localStorage.getItem(FOCUS_PROGRESS_STORAGE_KEY)
+    if (!raw) return
+    const map = JSON.parse(raw) as Record<string, SavedFocusProgress>
+    if (taskId in map) {
+      delete map[taskId]
+      localStorage.setItem(FOCUS_PROGRESS_STORAGE_KEY, JSON.stringify(map))
+    }
+  } catch {}
+}
+
 export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
   activeTask,
   onTaskCompleted,
@@ -31,15 +73,27 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
 
   useEffect(() => {
     if (activeTask) {
-      const secs = (activeTask.estimated_minutes || 25) * 60
-      setTotalDuration(secs)
-      setSeconds(secs)
+      const defaultSecs = (activeTask.estimated_minutes || 25) * 60
+      const savedProgress = loadSavedFocusProgress(activeTask.id)
+      if (savedProgress && savedProgress.seconds > 0 && savedProgress.seconds <= savedProgress.totalDuration) {
+        setTotalDuration(savedProgress.totalDuration)
+        setSeconds(savedProgress.seconds)
+      } else {
+        setTotalDuration(defaultSecs)
+        setSeconds(defaultSecs)
+      }
       setIsRunning(true)
       setConfirmCancel(false)
       const saved = localStorage.getItem('taskflow_focus_prefer_fullscreen')
       setIsFullscreen(saved !== null ? saved === 'true' : true)
     }
   }, [activeTask])
+
+  // 实时持久化当前任务倒计时进度，退出/关闭应用后下次从断点继续
+  useEffect(() => {
+    if (!activeTask) return
+    saveFocusProgress(activeTask.id, seconds, totalDuration)
+  }, [activeTask, seconds, totalDuration])
 
   useEffect(() => {
     let interval: any = null
@@ -94,6 +148,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
         setIsRunning((prev) => !prev)
       } else if (action === 'complete') {
         confetti({ particleCount: 110, spread: 75, origin: { y: 0.65 } })
+        clearSavedFocusProgress(activeTask.id)
         onTaskCompleted(activeTask)
         setIsRunning(false)
         window.electronAPI?.updateTrayTitle?.('lifeFlow')
@@ -125,6 +180,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
 
   const handleFinish = () => {
     confetti({ particleCount: 110, spread: 75, origin: { y: 0.65 } })
+    clearSavedFocusProgress(activeTask.id)
     onTaskCompleted(activeTask)
     setIsRunning(false)
     if (window.electronAPI?.updateTrayTitle) {
@@ -141,6 +197,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
     }
     setConfirmCancel(false)
     setIsRunning(false)
+    saveFocusProgress(activeTask.id, seconds, totalDuration)
     if (window.electronAPI?.updateTrayTitle) {
       window.electronAPI.updateTrayTitle('lifeFlow')
     }
@@ -156,6 +213,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
     const secs = (activeTask.estimated_minutes || 25) * 60
     setTotalDuration(secs)
     setSeconds(secs)
+    clearSavedFocusProgress(activeTask.id)
   }
 
   const progressPct =

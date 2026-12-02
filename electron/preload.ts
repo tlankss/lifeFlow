@@ -28,6 +28,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   generateAIRunningPlan: (params: any) => ipcRenderer.invoke('ai:generateRunningPlan', params),
   getRunningCoachFeedback: (params: any) => ipcRenderer.invoke('ai:runningCoachFeedback', params),
   updateTrayTitle: (title: string) => ipcRenderer.send('tray:updateTitle', title),
+  syncFocusState: (state: {
+    active: boolean
+    title?: string
+    seconds?: number
+    totalDuration?: number
+    isRunning?: boolean
+  }) => ipcRenderer.send('focus:syncState', state),
+  sendFocusFloatAction: (action: 'togglePause' | 'complete' | 'showMain') =>
+    ipcRenderer.send('focus:floatAction', action),
+  onFocusFloatUpdate: (callback: (state: any) => void) => {
+    const sub = (_: any, state: any) => callback(state)
+    ipcRenderer.on('focus:floatUpdate', sub)
+    return () => ipcRenderer.removeListener('focus:floatUpdate', sub)
+  },
+  onFocusFloatCommand: (callback: (action: 'togglePause' | 'complete') => void) => {
+    const sub = (_: any, action: 'togglePause' | 'complete') => callback(action)
+    ipcRenderer.on('action:focusFloatCommand', sub)
+    return () => ipcRenderer.removeListener('action:focusFloatCommand', sub)
+  },
   selectSyncFolder: () => ipcRenderer.invoke('sync:selectFolder'),
   readLocalSyncSnapshot: (folderPath: string) => ipcRenderer.invoke('sync:readLocalSnapshot', folderPath),
   writeLocalSyncSnapshot: (params: { folderPath: string; content: string }) =>

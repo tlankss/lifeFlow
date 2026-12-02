@@ -64,6 +64,45 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
     return () => clearInterval(interval)
   }, [isRunning, seconds, activeTask])
 
+  // 同步当前专注状态到主进程，应用隐藏/最小化时自动展示桌面悬浮专注胶囊
+  useEffect(() => {
+    if (!window.electronAPI?.syncFocusState) return
+    if (!activeTask) {
+      window.electronAPI.syncFocusState({ active: false })
+      return
+    }
+    window.electronAPI.syncFocusState({
+      active: true,
+      title: activeTask.title,
+      seconds,
+      totalDuration,
+      isRunning,
+    })
+  }, [activeTask, seconds, totalDuration, isRunning])
+
+  useEffect(() => {
+    return () => {
+      window.electronAPI?.syncFocusState?.({ active: false })
+    }
+  }, [])
+
+  // 响应来自桌面悬浮胶囊的操作指令（暂停/继续、完成任务）
+  useEffect(() => {
+    if (!activeTask || !window.electronAPI?.onFocusFloatCommand) return
+    const unsub = window.electronAPI.onFocusFloatCommand((action) => {
+      if (action === 'togglePause') {
+        setIsRunning((prev) => !prev)
+      } else if (action === 'complete') {
+        confetti({ particleCount: 110, spread: 75, origin: { y: 0.65 } })
+        onTaskCompleted(activeTask)
+        setIsRunning(false)
+        window.electronAPI?.updateTrayTitle?.('lifeFlow')
+        window.electronAPI?.syncFocusState?.({ active: false })
+      }
+    })
+    return () => unsub?.()
+  }, [activeTask, onTaskCompleted])
+
   // Esc 键快捷收起全屏专注至右下角微胶囊
   useEffect(() => {
     if (!activeTask || !isFullscreen) return
@@ -89,7 +128,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
     onTaskCompleted(activeTask)
     setIsRunning(false)
     if (window.electronAPI?.updateTrayTitle) {
-      window.electronAPI.updateTrayTitle('TaskFlow')
+      window.electronAPI.updateTrayTitle('lifeFlow')
     }
   }
 
@@ -103,7 +142,7 @@ export const FocusTimerBar: React.FC<FocusTimerBarProps> = ({
     setConfirmCancel(false)
     setIsRunning(false)
     if (window.electronAPI?.updateTrayTitle) {
-      window.electronAPI.updateTrayTitle('TaskFlow')
+      window.electronAPI.updateTrayTitle('lifeFlow')
     }
     onCancel?.()
   }

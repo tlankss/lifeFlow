@@ -92,6 +92,16 @@ declare global {
         model?: string
       }) => Promise<{ feedback: string; source: 'ai' | 'local' }>
       updateTrayTitle: (title: string) => void
+      syncFocusState?: (state: {
+        active: boolean
+        title?: string
+        seconds?: number
+        totalDuration?: number
+        isRunning?: boolean
+      }) => void
+      sendFocusFloatAction?: (action: 'togglePause' | 'complete' | 'showMain') => void
+      onFocusFloatUpdate?: (callback: (state: any) => void) => () => void
+      onFocusFloatCommand?: (callback: (action: 'togglePause' | 'complete') => void) => () => void
       selectSyncFolder?: () => Promise<string | null>
       readLocalSyncSnapshot?: (folderPath: string) => Promise<{ exists: boolean; content: string | null; filePath?: string }>
       writeLocalSyncSnapshot?: (params: { folderPath: string; content: string }) => Promise<{ success: boolean; filePath: string }>

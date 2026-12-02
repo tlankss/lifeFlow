@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, globalShortcut, dialog, Notification } from 'electron'
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, globalShortcut, dialog, Notification, screen } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { db } from './db'
+import { FOCUS_FLOAT_HTML } from './focusFloatHtml'
 import {
   deleteStoredCryptoAccount,
   getPublicCryptoAccounts,
@@ -19,12 +20,86 @@ process.env.DIST = path.join(__dirname, '../dist')
 process.env.VITE_PUBLIC = app.isPackaged ? process.env.DIST : path.join(__dirname, '../public')
 
 let win: BrowserWindow | null = null
+let focusFloatWin: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
+let lastFocusState = {
+  active: false,
+  title: '',
+  seconds: 0,
+  totalDuration: 1500,
+  isRunning: false,
+}
 
 app.on('before-quit', () => {
   isQuitting = true
+  if (focusFloatWin && !focusFloatWin.isDestroyed()) {
+    focusFloatWin.destroy()
+    focusFloatWin = null
+  }
 })
+
+function ensureFocusFloatWindow() {
+  if (focusFloatWin && !focusFloatWin.isDestroyed()) return focusFloatWin
+  const preloadPath = fs.existsSync(path.join(__dirname, 'preload.mjs'))
+    ? path.join(__dirname, 'preload.mjs')
+    : path.join(__dirname, 'preload.js')
+  const { workArea } = screen.getPrimaryDisplay()
+  const floatWidth = 308
+  const floatHeight = 64
+
+  focusFloatWin = new BrowserWindow({
+    width: floatWidth,
+    height: floatHeight,
+    x: workArea.x + workArea.width - floatWidth - 20,
+    y: workArea.y + 18,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  focusFloatWin.setAlwaysOnTop(true, 'floating')
+  focusFloatWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  focusFloatWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(FOCUS_FLOAT_HTML)}`)
+  focusFloatWin.webContents.once('did-finish-load', () => {
+    if (focusFloatWin && !focusFloatWin.isDestroyed()) {
+      focusFloatWin.webContents.send('focus:floatUpdate', lastFocusState)
+    }
+  })
+  focusFloatWin.on('closed', () => {
+    focusFloatWin = null
+  })
+  return focusFloatWin
+}
+
+function syncFocusFloatVisibility() {
+  const isMainHidden = !win || win.isDestroyed() || !win.isVisible() || win.isMinimized()
+  const shouldShow = Boolean(lastFocusState.active && isMainHidden)
+
+  if (shouldShow) {
+    const fw = ensureFocusFloatWindow()
+    if (!fw.isVisible()) {
+      fw.showInactive()
+    }
+    if (!fw.webContents.isLoading()) {
+      fw.webContents.send('focus:floatUpdate', lastFocusState)
+    }
+  } else if (focusFloatWin && !focusFloatWin.isDestroyed() && focusFloatWin.isVisible()) {
+    focusFloatWin.hide()
+  }
+}
 
 const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
 
@@ -120,6 +195,11 @@ function createWindow() {
       win?.hide()
     }
   })
+
+  win.on('hide', () => syncFocusFloatVisibility())
+  win.on('minimize', () => syncFocusFloatVisibility())
+  win.on('show', () => syncFocusFloatVisibility())
+  win.on('restore', () => syncFocusFloatVisibility())
 
   if (VITE_DEV_SERVER_URL) {
     win.loadURL(VITE_DEV_SERVER_URL)
@@ -1316,6 +1396,34 @@ run_type 仅允许: easy | tempo | interval | long | recovery。总条数约为 
   ipcMain.on('tray:updateTitle', (_, title) => {
     if (tray) {
       tray.setTitle(` ${title}`)
+    }
+  })
+
+  ipcMain.on('focus:syncState', (_, state) => {
+    lastFocusState = {
+      active: Boolean(state?.active),
+      title: state?.title || '',
+      seconds: Number(state?.seconds || 0),
+      totalDuration: Number(state?.totalDuration || 1500),
+      isRunning: Boolean(state?.isRunning),
+    }
+    syncFocusFloatVisibility()
+  })
+
+  ipcMain.on('focus:floatAction', (_, action: 'togglePause' | 'complete' | 'showMain') => {
+    if (action === 'showMain') {
+      if (!win || win.isDestroyed()) {
+        createWindow()
+      } else {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+      syncFocusFloatVisibility()
+      return
+    }
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('action:focusFloatCommand', action)
     }
   })
 

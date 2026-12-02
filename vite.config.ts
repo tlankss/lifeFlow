@@ -38,6 +38,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+      '@lifeflow/core': path.resolve(__dirname, './packages/core'),
     },
   },
 })
